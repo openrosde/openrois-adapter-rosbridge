@@ -12,7 +12,9 @@ reached its last target in time with TIMEOUT and cancels the drive; 0, the defau
 limit. A suspension does not count towards it.
 
 Nav2 has no pause. ``suspend`` cancels the drive and holds the start, and ``resume`` starts
-the drive to the same target again. A ``stop`` while suspended aborts the start.
+the drive to the same target again. A ``stop`` while suspended aborts the start. A
+``suspend`` that the robot does not confirm fails and ends the start, so that no new goal
+follows the one that the watchdog then cancels.
 
 ``rosbridge`` keeps a goal running when its client disconnects. So the robot has to run the
 goal watchdog of OpenRoSDE, a node that cancels the goals of a client that goes silent, and
@@ -105,6 +107,8 @@ class RosbridgeNavigation(Component):
         # How many suspends and stops ran, so a start knows why its drive ended.
         self._suspends = 0
         self._stops = 0
+        # How a start ends that a stop, or a suspend that failed, ended.
+        self._stop_status = CompletedStatus.ABORT
         # The drive to one target and its goal on the robot. It outlives a start that the
         # engine cancels, until the robot has stopped.
         self._drive: asyncio.Task[None] | None = None
@@ -146,13 +150,12 @@ class RosbridgeNavigation(Component):
 
         Raises:
             CommandFailed: ERROR when there are no targets, the watchdog is missing, a drive
-                failed or the connection was lost; TIMEOUT when time_limit passed; ABORT
-                when a stop ended it.
+                or a suspend failed or the connection was lost; TIMEOUT when time_limit
+                passed; ABORT when a stop ended it.
         """
         targets: list[str] = list(self.parameters.get("target_positions") or [])
         if not targets:
             raise CommandFailed(CompletedStatus.ERROR, "Set target_positions first")
-        self._resumed.set()
         stops = self._stops
         time_limit: int = self.parameters.get("time_limit", 0)
         try:
@@ -169,11 +172,16 @@ class RosbridgeNavigation(Component):
             ) from None
         finally:
             self._limit = None
+            if self._stops == stops:
+                # A start that ended by itself leaves no suspension behind. After a stop, a
+                # suspension belongs to the start that follows.
+                self._resumed.set()
 
     @command("stop")
     async def stop(self) -> None:
         """Cancel the drive of this component, and wait until the robot has stopped it."""
         self._stops += 1
+        self._stop_status = CompletedStatus.ABORT
         self._resumed.set()
         try:
             await self._halt()
@@ -188,9 +196,11 @@ class RosbridgeNavigation(Component):
         try:
             await self._halt()
         except ConnectionError as exc:
-            # The engine lifts the hold of a suspend that fails.
+            # The engine lifts the hold of a suspend that fails, so the start ends as well,
+            # since a new goal would keep the watchdog from canceling this one.
+            self._stops += 1
+            self._stop_status = CompletedStatus.ERROR
             self._resumed.set()
-            self._suspends -= 1
             raise CommandFailed(CompletedStatus.ERROR, str(exc)) from exc
 
     @command("resume")
@@ -232,7 +242,15 @@ class RosbridgeNavigation(Component):
             suspends = self._suspends
             # The drive of a start that this one replaced may still be stopping.
             await self._halt_quietly()
-            await self._require_watchdog()
+            try:
+                await self._require_watchdog()
+            except CommandFailed:
+                # The engine never lifts the suspension of a start that failed, so a suspended
+                # start asks again on resume.
+                if self._stops == stops and self._suspends == suspends:
+                    raise
+            if self._stops != stops or self._suspends != suspends:
+                continue  # A stop or a suspend came meanwhile, with no drive to cancel yet.
             self._drive = drive = asyncio.create_task(self._run_goal(pose))
             try:
                 await asyncio.wait({drive})
@@ -243,7 +261,7 @@ class RosbridgeNavigation(Component):
             if not drive.cancelled() and drive.exception() is None:
                 return
             if self._stops != stops:
-                raise CommandFailed(CompletedStatus.ABORT, f"Stopped the drive to {text}")
+                raise CommandFailed(self._stop_status, f"Stopped the drive to {text}")
             if self._suspends != suspends:
                 continue  # The suspend canceled the drive, which starts again on resume.
             reason = "it was canceled" if drive.cancelled() else drive.exception()
@@ -339,7 +357,7 @@ class RosbridgeNavigation(Component):
                 if limit is not None and remaining is not None and not limit.expired():
                     limit.reschedule(loop.time() + remaining)
         if self._stops != stops:
-            raise CommandFailed(CompletedStatus.ABORT, "Stopped")
+            raise CommandFailed(self._stop_status, "Stopped")
 
     async def _require_watchdog(self) -> None:
         """Refuse to drive a robot that nothing would stop if this adapter went away."""
