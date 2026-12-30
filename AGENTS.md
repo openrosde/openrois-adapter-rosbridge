@@ -9,7 +9,7 @@ This repository is a Python package beside the core of OpenRoSDE, and not an ext
 - `src/openrois_adapter_rosbridge/components/`: The connection to `rosbridge`, the transforms, and the components `system_information` and `navigation`.
 - `src/openrois_adapter_rosbridge/cli.py`: The settings and the command `openrois-adapter-rosbridge`.
 - `src/openrois_adapter_rosbridge/simulated_robot.py`: A simulated robot without ROS, for the tests and for a first try.
-- `robots/`: One settings file for each platform of OpenRoSDE.
+- `robots/`: The settings file of each platform of OpenRoSDE that the adapter supports so far, `turtlebot3-ros2` and `kachaka-ros2`.
 - `tests/`: The tests, which run against the simulated robot.
 
 <!-- shared-conventions:start -->
@@ -64,8 +64,8 @@ Another section of this file can add to these rules or name an exception, and th
 ### Real Robots
 
 - Never publish a topic, call a service or an action, or start a node or a launch file that can move a real robot or its gripper, unless a person is with the robot and has asked for it.
-- Never run a script or open a layout that reaches the computer of a real robot or starts its drivers, such as `BRINGUP-ROS-ROBOT.bash`, `RESTART-CHRONY-SERVICE.bash`, or a `default-realworld` layout, unless a person is with the robot and has asked for it.
-- Check a change in Gazebo first, and leave the test on the real robot to a person standing by it.
+- Never run a script or open a layout that reaches the computer of a real robot or starts its drivers, such as `BRINGUP-ROS-ROBOT.bash` or `openrosde bringup`, `RESTART-CHRONY-SERVICE.bash` or `openrosde restart-chrony`, or a `default-realworld` layout, unless a person is with the robot and has asked for it.
+- Check a change in simulation first, and leave the test on the real robot to a person standing by it.
 
 ### Working Rules
 
