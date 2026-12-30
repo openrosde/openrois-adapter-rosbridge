@@ -1,0 +1,16 @@
+# Settings of the simulated TurtleBot3 of OpenRoSDE, the platform 'turtlebot3-ros2'.
+# Copy this file for another robot, and pass it with '--config'.
+engine_id: turtlebot3
+robot_address: 127.0.0.1:9090
+
+# The frames of the map and of the robot on '/tf'.
+pose:
+  map_frame: map
+  robot_frame: base_footprint
+
+# Remove this section for an adapter that only reads and never moves the robot.
+navigation:
+  action: /navigate_to_pose
+  places:
+    home: 0.0,0.0,0.0
+    east: 4.0,1.0,0.0

@@ -1,0 +1,202 @@
+"""The ``openrois-adapter-rosbridge`` command: one robot of ROS behind an OpenRoIS gateway.
+
+The adapter builds an ``Engine`` with the components of one robot, shares one connection to
+its ``rosbridge`` between them, and serves the engine to a gateway with ``WsClient``,
+reconnecting whenever the connection drops::
+
+    # A robot whose rosbridge runs on this machine, with the settings of a TurtleBot3
+    openrois-adapter-rosbridge --config robots/turtlebot3-ros2.yaml
+
+    # A simulated robot on this machine, without ROS, started with
+    # python -m openrois_adapter_rosbridge.simulated_robot
+    openrois-adapter-rosbridge --config robots/turtlebot3-ros2.yaml
+
+The components are ``<engine id>/system_information``, which only reads, and
+``<engine id>/navigation``, which moves the robot and exists only when the settings have a
+section ``navigation``.
+
+The settings come from the engine's adapter loader: the defaults of ``RosbridgeConfig``,
+then the file named by ``--config`` or ``OPENROIS_ADAPTER_CONFIG``, then the
+``OPENROIS_ADAPTER_*`` environment variables, then the flags. The token for a gateway with
+authentication comes from ``OPENROIS_ADAPTER_GATEWAY_TOKEN`` and has no flag, which would
+show it in the process list.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+from collections.abc import Mapping, Sequence
+
+from openrois.engine import Engine, WsClient
+from openrois.engine.config import AdapterConfig, ConfigError, load_adapter_config
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from openrois_adapter_rosbridge.components import (
+    Pose,
+    RosbridgeConnection,
+    RosbridgeNavigation,
+    RosbridgeSystemInformation,
+)
+from openrois_adapter_rosbridge.components.connection import parse_address
+from openrois_adapter_rosbridge.components.navigation import parse_pose
+
+__all__ = [
+    "ConnectionSettings",
+    "NavigationSettings",
+    "PoseSettings",
+    "RosbridgeConfig",
+    "build_engine",
+    "load_config",
+    "main",
+]
+
+logger = logging.getLogger("openrois_adapter_rosbridge")
+
+DESCRIPTION = "Serve one robot behind rosbridge to an OpenRoIS gateway."
+
+
+class _Section(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ConnectionSettings(_Section):
+    """How the adapter reaches ``rosbridge``."""
+
+    timeout: float = Field(default=5.0, gt=0, description="Seconds to wait for an answer.")
+    retry: float = Field(default=3.0, gt=0, description="Seconds between two attempts to connect.")
+    lost_after: float = Field(
+        default=4.0,
+        gt=0,
+        description="Seconds without an answer after which the connection counts as lost.",
+    )
+
+
+class PoseSettings(_Section):
+    """Where the robot publishes its pose, as transforms."""
+
+    map_frame: str = Field(default="map", min_length=1, description="The frame of the map.")
+    robot_frame: str = Field(
+        default="base_footprint", min_length=1, description="The frame of the robot."
+    )
+    max_age: float = Field(
+        default=5.0, gt=0, description="Seconds after which a pose that no longer comes is old."
+    )
+
+
+class NavigationSettings(_Section):
+    """The Navigation component, which moves the robot."""
+
+    action: str = Field(
+        default="/navigate_to_pose",
+        pattern="^/",
+        description="The action of Nav2 that drives the robot, of the type NavigateToPose.",
+    )
+    places: dict[str, str] = Field(
+        default_factory=dict,
+        description="Poses x,y,theta on the map that a target may name, by their names.",
+    )
+
+    @field_validator("places")
+    @classmethod
+    def _places_are_poses(cls, value: dict[str, str]) -> dict[str, str]:
+        for name, text in value.items():
+            if not name.strip() or name != name.strip():
+                raise ValueError(f"the name {name!r} is empty or has spaces around it")
+            if parse_pose(text) is None:
+                raise ValueError(f"the place {name!r} is not a pose x,y,theta: {text!r}")
+        return value
+
+    def poses(self) -> dict[str, Pose]:
+        """The places as poses."""
+        found = {name: parse_pose(text) for name, text in self.places.items()}
+        return {name: pose for name, pose in found.items() if pose is not None}
+
+
+class RosbridgeConfig(AdapterConfig):
+    """The settings of one robot.
+
+    ``robot_address`` is where its ``rosbridge`` is: ``host``, ``host:port`` or a ``ws://``
+    URL, with the port 9090 when none is given. Without a section ``navigation``, the
+    adapter only reads.
+    """
+
+    robot_address: str = "127.0.0.1:9090"
+    connection: ConnectionSettings = ConnectionSettings()
+    pose: PoseSettings = PoseSettings()
+    navigation: NavigationSettings | None = None
+
+
+def build_engine(config: RosbridgeConfig) -> Engine:
+    """The engine of one robot, with its components on one shared connection."""
+    settings = config.connection
+    connection = RosbridgeConnection(
+        config.robot_address,
+        timeout=settings.timeout,
+        retry=settings.retry,
+        lost_after=settings.lost_after,
+    )
+    engine = Engine(config.engine_id)
+    engine.add_component(
+        "system_information",
+        RosbridgeSystemInformation(
+            connection,
+            map_frame=config.pose.map_frame,
+            robot_frame=config.pose.robot_frame,
+            max_age=config.pose.max_age,
+        ),
+    )
+    if config.navigation is not None:
+        engine.add_component(
+            "navigation",
+            RosbridgeNavigation(
+                connection,
+                action=config.navigation.action,
+                frame=config.pose.map_frame,
+                places=config.navigation.poses(),
+            ),
+        )
+    return engine
+
+
+def load_config(
+    argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = None
+) -> RosbridgeConfig:
+    """The settings, from the defaults, the YAML file, the environment and the flags.
+
+    Raises:
+        ConfigError: The file cannot be read, or a setting is invalid.
+        SystemExit: For an unknown flag or ``--help``.
+    """
+    config = load_adapter_config(
+        RosbridgeConfig,
+        argv,
+        os.environ if environ is None else environ,
+        description=DESCRIPTION,
+    )
+    try:
+        parse_address(config.robot_address)
+    except ValueError as exc:
+        raise ConfigError(f"Invalid configuration:\n  robot_address: {exc}") from exc
+    return config
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """Load the settings and serve the gateway until Ctrl+C."""
+    try:
+        config = load_config(argv)
+    except ConfigError as exc:
+        print(exc, file=sys.stderr)
+        sys.exit(2)
+    logging.basicConfig(
+        level=config.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    logger.info(
+        "Serving the robot at %s as %s to %s, %s",
+        config.robot_address,
+        config.engine_id,
+        config.gateway_url,
+        "reading only" if config.navigation is None else "with its navigation",
+    )
+    WsClient(build_engine(config), config.gateway_url, token=config.gateway_token).run()

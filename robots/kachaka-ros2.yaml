@@ -1,0 +1,10 @@
+# Settings of the simulated Kachaka of OpenRoSDE, the platform 'kachaka-ros2'.
+engine_id: kachaka
+robot_address: 127.0.0.1:9090
+
+# The frames of the map and of the robot on '/tf'.
+pose:
+  map_frame: map
+  robot_frame: base_footprint
+
+# There is no section 'navigation', so this adapter only reads: the Kachaka plans its own path and offers no 'NavigateToPose' of Nav2.

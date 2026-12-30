@@ -1,0 +1,57 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "openrois-adapter-rosbridge"
+version = "0.1.0a1"
+description = "OpenRoIS adapter for a ROS robot behind rosbridge: canonical RoIS components without a ROS installation"
+readme = "README.md"
+license = "Apache-2.0"
+authors = [
+    { name = "Coarobo GK" },
+]
+requires-python = ">=3.12"
+keywords = ["robotics", "rois", "omg", "hri", "ros", "rosbridge", "nav2", "navigation"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Human Machine Interfaces",
+]
+# The cap keeps a later pre-release series of OpenRoIS, which may change the component API, from breaking this release.
+dependencies = [
+    "openrois-interfaces>=0.2.0,<0.3",
+    "openrois-components-core>=0.2.0,<0.3",
+    "openrois-engine>=0.2.0,<0.3",
+    "pydantic>=2.10",
+    "websockets>=14.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.4",
+    "pytest-asyncio>=1.0",
+    "mypy>=1.10",
+    "ruff>=0.4",
+    "openrois-gateway>=0.2.0,<0.3",
+]
+
+[project.scripts]
+openrois-adapter-rosbridge = "openrois_adapter_rosbridge.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/openrois_adapter_rosbridge"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src", "tests"]
+mypy_path = "src"
+explicit_package_bases = true
