@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from openrois_adapter_rosbridge import load_config
 from openrois_adapter_rosbridge.components import Pose, RosbridgeNavigation
 from openrois_adapter_rosbridge.components.navigation import parse_pose
 from openrois_adapter_rosbridge.simulated_robot import SimulatedRobot
@@ -14,6 +16,7 @@ from tests.conftest import Host, Hosting, connection_to, wait_for
 
 PLACES = {"home": Pose(0.0, 0.0, 0.0), "east": Pose(1.0, 0.5, 1.0)}
 FAR = "1000,0,0"
+ROOT = Path(__file__).parent.parent
 
 
 async def navigation(host: Hosting, simulated: SimulatedRobot, **settings: Any) -> Host:
@@ -66,6 +69,32 @@ async def test_drives_to_a_place_then_to_a_pose(
     # The last word of the drive kept the watchdog quiet.
     await asyncio.sleep(simulated_robot.watchdog_timeout + 0.2)
     assert simulated_robot.watchdog_cancels == 0
+
+
+async def test_drives_a_robot_without_nav2(host: Hosting) -> None:
+    """The goal and the action of the settings of the Kachaka, which plans its own path."""
+    settings = load_config(["--config", str(ROOT / "robots" / "kachaka-ros2.yaml")], {}).navigation
+    assert settings is not None
+    async with SimulatedRobot(speed=10.0, action=settings.action) as robot:
+        component = RosbridgeNavigation(
+            connection_to(robot),
+            action=settings.action,
+            action_type=settings.action_type,
+            goal=settings.goal,
+        )
+        hosted = await host({"navigation": component})
+        await hosted.ready("navigation")
+        assert await hosted.set("navigation", target_positions=["1,0.5,-1"]) == "OK"
+        assert await hosted.run("navigation", "start") == "OK"
+        assert robot.goals == [(1.0, 0.5, -1.0)]
+
+
+async def test_refuses_a_watchdog_of_another_action(host: Hosting) -> None:
+    async with SimulatedRobot(speed=10.0, action="/another") as robot:
+        hosted = await navigation(host, robot)
+        assert await hosted.set("navigation", target_positions=["east"]) == "OK"
+        assert await hosted.run("navigation", "start") == "ERROR"
+        assert robot.goals == []
 
 
 @pytest.mark.parametrize(

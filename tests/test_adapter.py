@@ -16,6 +16,7 @@ from openrois_adapter_rosbridge import RosbridgeConfig, build_engine, load_confi
 from openrois_adapter_rosbridge.cli import GatewayClient
 from openrois_adapter_rosbridge.components import Pose, RosbridgeSystemInformation
 from openrois_adapter_rosbridge.components.connection import parse_address
+from openrois_adapter_rosbridge.components.navigation import fill_goal
 
 ROOT = Path(__file__).parent.parent
 
@@ -52,9 +53,17 @@ def test_only_reads_without_a_navigation_section(tmp_path: Path) -> None:
     assert isinstance(only, RosbridgeSystemInformation)
 
 
-def test_the_file_of_the_kachaka_only_reads() -> None:
+def test_the_file_of_the_kachaka() -> None:
     config = load_config(["--config", str(ROOT / "robots" / "kachaka-ros2.yaml")], {})
-    assert config.engine_id == "kachaka" and config.navigation is None
+    assert config.engine_id == "kachaka" and config.navigation is not None
+    assert fill_goal(config.navigation.goal, Pose(1.0, 2.0, 3.0), "map") == {
+        "kachaka_command": {
+            "command_type": 13,
+            "move_to_pose_command_x": 1.0,
+            "move_to_pose_command_y": 2.0,
+            "move_to_pose_command_yaw": 3.0,
+        }
+    }
 
 
 def test_the_file_of_the_turtlebot3() -> None:
@@ -70,6 +79,11 @@ def test_the_file_of_the_turtlebot3() -> None:
         "engine_id: robot\nnavigation:\n  places:\n    home: 1,2\n",
         "engine_id: robot\nnavigation:\n  action: navigate_to_pose\n",
         "engine_id: robot\nnavigation:\n  speed: 3\n",
+        "engine_id: robot\nnavigation:\n  action_type: NavigateToPose\n",
+        "engine_id: robot\nnavigation:\n  goal: {x: $x, y: $y}\n",
+        "engine_id: robot\nnavigation:\n  goal: {x: $x, theta: $theta}\n",
+        "engine_id: robot\nnavigation:\n  goal: {x: $x, y: $y, theta: $yaw}\n",
+        "engine_id: robot\nnavigation:\n  goal: {x: $x, y: $y, z: $qz}\n",
     ],
 )
 def test_refuses_a_setting(tmp_path: Path, text: str) -> None:

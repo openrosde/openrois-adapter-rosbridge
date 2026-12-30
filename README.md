@@ -19,23 +19,23 @@ It was made for the platforms of [OpenRoSDE](https://github.com/openrosde/openro
 
 > [!WARNING]
 > The component Navigation moves the robot.
-> Only the simulated TurtleBot3 of OpenRoSDE was ever driven with it, so keep a person beside a real robot, with its emergency stop at hand.
+> Only the simulated TurtleBot3 and the simulated Kachaka of OpenRoSDE were ever driven with it, so keep a person beside a real robot, with its emergency stop at hand.
 
 > [!IMPORTANT]
 > The platforms on ROS 2 and the goal watchdog are on the branch `feat/run-platforms-on-ros2` of the core of OpenRoSDE, until this pull request brings them into `dev`: https://github.com/openrosde/openrosde/pull/29
 
 ## 🧩 Served Components
 
-| Component            | RoIS type         | What it does                                                                                   | Moves the robot |
-| -------------------- | ----------------- | ---------------------------------------------------------------------------------------------- | --------------- |
-| `system_information` | SystemInformation | Reports the pose of the robot on its map, from its transforms, and the status of the engine.   | No              |
-| `navigation`         | Navigation        | Drives the robot to a place or a pose with the action `NavigateToPose` of Nav2, on ROS 2 only. | Yes             |
+| Component            | RoIS type         | What it does                                                                                 | Moves the robot |
+| -------------------- | ----------------- | -------------------------------------------------------------------------------------------- | --------------- |
+| `system_information` | SystemInformation | Reports the pose of the robot on its map, from its transforms, and the status of the engine. | No              |
+| `navigation`         | Navigation        | Drives the robot to a place or a pose with an action of ROS 2, that of Nav2 by default.      | Yes             |
 
 - The component `navigation` exists only when the settings have a section `navigation`, so an adapter without it only reads.
 - The query `robot_position` answers with an error until the first pose arrives, a moment after the adapter connects, so an application asks again.
 - A target is the name of a place of the settings, or a pose on the map as `x,y,theta`, in meters and radians.
 - The commands `start`, `stop`, `suspend`, and `resume`, the event `reached_target`, and the parameter `time_limit` work as the profile describes them.
-- The parameter `routing_policy` has no effect, since Nav2 plans its own routes.
+- The parameter `routing_policy` has no effect, since the robot plans its own routes.
 
 ## 🚀 Quick Start
 
@@ -75,28 +75,60 @@ ros2 launch openrosde_launch goal_watchdog_default.launch.xml
 
 Each file of `robots/` describes one platform of OpenRoSDE, and a copy of one describes another robot.
 
-| File                                                         | Robot                    | Components                             |
-| ------------------------------------------------------------ | ------------------------ | -------------------------------------- |
-| [`robots/turtlebot3-ros2.yaml`](robots/turtlebot3-ros2.yaml) | The simulated TurtleBot3 | `system_information`, `navigation`     |
-| [`robots/kachaka-ros2.yaml`](robots/kachaka-ros2.yaml)       | The simulated Kachaka    | `system_information`, which only reads |
+| File                                                         | Robot                    | Components                         |
+| ------------------------------------------------------------ | ------------------------ | ---------------------------------- |
+| [`robots/turtlebot3-ros2.yaml`](robots/turtlebot3-ros2.yaml) | The simulated TurtleBot3 | `system_information`, `navigation` |
+| [`robots/kachaka-ros2.yaml`](robots/kachaka-ros2.yaml)       | The simulated Kachaka    | `system_information`, `navigation` |
 
 A file holds these settings:
 
-| Setting                 | Default               | Meaning                                                                                |
-| ----------------------- | --------------------- | -------------------------------------------------------------------------------------- |
-| `engine_id`             |                       | The name of the robot in OpenRoIS, required and different for each robot of a gateway. |
-| `robot_address`         | `127.0.0.1:9090`      | Where its `rosbridge` is.                                                              |
-| `gateway_url`           | `ws://127.0.0.1:8765` | Where the OpenRoIS gateway is.                                                         |
-| `connection.timeout`    | `5.0`                 | The seconds to wait for an answer.                                                     |
-| `connection.retry`      | `3.0`                 | The seconds between two attempts to connect.                                           |
-| `connection.lost_after` | `4.0`                 | The seconds without an answer after which `rosbridge` or the gateway counts as lost.   |
-| `pose.map_frame`        | `map`                 | The frame of the map.                                                                  |
-| `pose.robot_frame`      | `base_footprint`      | The frame of the robot.                                                                |
-| `pose.max_age`          | `5.0`                 | The seconds after which a pose that no longer comes is too old to report.              |
-| `navigation.action`     | `/navigate_to_pose`   | The action that drives the robot.                                                      |
-| `navigation.places`     | none                  | The poses that a target may name, by their names.                                      |
+| Setting                  | Default                           | Meaning                                                                                |
+| ------------------------ | --------------------------------- | -------------------------------------------------------------------------------------- |
+| `engine_id`              |                                   | The name of the robot in OpenRoIS, required and different for each robot of a gateway. |
+| `robot_address`          | `127.0.0.1:9090`                  | Where its `rosbridge` is.                                                              |
+| `gateway_url`            | `ws://127.0.0.1:8765`             | Where the OpenRoIS gateway is.                                                         |
+| `connection.timeout`     | `5.0`                             | The seconds to wait for an answer.                                                     |
+| `connection.retry`       | `3.0`                             | The seconds between two attempts to connect.                                           |
+| `connection.lost_after`  | `4.0`                             | The seconds without an answer after which `rosbridge` or the gateway counts as lost.   |
+| `pose.map_frame`         | `map`                             | The frame of the map.                                                                  |
+| `pose.robot_frame`       | `base_footprint`                  | The frame of the robot.                                                                |
+| `pose.max_age`           | `5.0`                             | The seconds after which a pose that no longer comes is too old to report.              |
+| `navigation.action`      | `/navigate_to_pose`               | The action that drives the robot.                                                      |
+| `navigation.action_type` | `nav2_msgs/action/NavigateToPose` | The type of that action.                                                               |
+| `navigation.goal`        | the goal of Nav2                  | The goal of that action, as the next section describes.                                |
+| `navigation.places`      | none                              | The poses that a target may name, by their names.                                      |
 
 The token of a gateway with authentication comes from the environment variable `OPENROIS_ADAPTER_GATEWAY_TOKEN`, never from a flag.
+
+### Goals without Nav2
+
+A robot that plans its own path needs no Nav2, since `navigation.goal` describes the goal that its action takes.
+The adapter fills these values with each target:
+
+| Value        | Meaning                                                  |
+| ------------ | -------------------------------------------------------- |
+| `$x`, `$y`   | The position on the map, in meters.                      |
+| `$theta`     | The heading, in radians.                                 |
+| `$qz`, `$qw` | The same heading, as the last two parts of a quaternion. |
+| `$frame`     | The frame of the map, from `pose.map_frame`.             |
+
+The Kachaka takes its command `MOVE_TO_POSE_COMMAND`, for example:
+
+```yaml
+navigation:
+  action: /kachaka/kachaka_command/execute
+  action_type: kachaka_interfaces/action/ExecKachakaCommand
+  goal:
+    kachaka_command:
+      command_type: 13
+      move_to_pose_command_x: $x
+      move_to_pose_command_y: $y
+      move_to_pose_command_yaw: $theta
+```
+
+- The adapter refuses settings whose goal leaves out the position or the heading, or names an unknown value.
+- The action has to end with success only once the robot is there, and to stop the robot when its goal is canceled.
+- Start the goal watchdog for the same action, such as with `actions:="['/kachaka/kachaka_command/execute']"`, since the adapter refuses to drive without it.
 
 ## 🛑 Lost Connections
 
@@ -116,7 +148,7 @@ The adapter therefore works together with the goal watchdog of OpenRoSDE, a node
 
 - The adapter asks the robot about the watchdog before it drives to each target, and refuses to drive without it.
 - A suspend that the robot does not confirm fails and ends the start, so no new goal follows the one that the watchdog cancels.
-- The watchdog is no emergency stop, since it relies on Nav2 to stop the robot.
+- The watchdog is no emergency stop, since it relies on the software of the robot to stop it.
 - A watchdog that dies during a drive goes unnoticed until the next target.
 
 ## 🧪 Local Checks

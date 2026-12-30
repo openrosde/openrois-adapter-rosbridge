@@ -1,8 +1,8 @@
 """A simulated robot behind a ``rosbridge`` of its own, without ROS.
 
 It serves the part of the ``rosbridge`` protocol that the adapter uses: the transforms of a
-robot on a map, the action of Nav2, and the goal watchdog of OpenRoSDE. The robot moves in a
-straight line at a constant speed and meets no obstacle. Run it with
+robot on a map, the action of Nav2 or of the Kachaka, and the goal watchdog of OpenRoSDE.
+The robot moves in a straight line at a constant speed and meets no obstacle. Run it with
 ``python -m openrois_adapter_rosbridge.simulated_robot``, for the tests and for trying the adapter.
 """
 
@@ -31,6 +31,7 @@ class SimulatedRobot:
     Args:
         port: The port of its ``rosbridge``, or 0 for a free one.
         speed: Meters per second.
+        action: The action that its watchdog guards.
         watchdog: Whether the goal watchdog runs.
         watchdog_timeout: Seconds without a heartbeat after which it cancels the goal.
     """
@@ -40,11 +41,13 @@ class SimulatedRobot:
         *,
         port: int = 0,
         speed: float = 0.5,
+        action: str = "/navigate_to_pose",
         watchdog: bool = True,
         watchdog_timeout: float = 1.0,
     ) -> None:
         self.port = port
         self.speed = speed
+        self.action = action
         self.watchdog = watchdog
         self.watchdog_timeout = watchdog_timeout
         self.pose = (0.0, 0.0, 0.0)
@@ -146,7 +149,7 @@ class SimulatedRobot:
             "id": message["id"],
             "service": message["service"],
             "values": {
-                "value": json.dumps(["/navigate_to_pose"] if known else ""),
+                "value": json.dumps([self.action] if known else ""),
                 "successful": known,
                 "reason": "" if known else "Service /goal_watchdog/get_parameters is not available",
             },
@@ -168,9 +171,7 @@ class SimulatedRobot:
     # -- The robot -------------------------------------------------------------------------
 
     async def _run_goal(self, client: ServerConnection, message: dict[str, Any]) -> None:
-        pose = message["args"]["pose"]["pose"]
-        x, y = float(pose["position"]["x"]), float(pose["position"]["y"])
-        theta = 2 * math.atan2(pose["orientation"]["z"], pose["orientation"]["w"])
+        x, y, theta = _target(message["args"])
         self.goals.append((x, y, theta))
         self._cancel.clear()
         self.moving = True
@@ -226,6 +227,16 @@ class SimulatedRobot:
         return task
 
 
+def _target(goal: dict[str, Any]) -> tuple[float, float, float]:
+    """The pose that a goal of Nav2 or a command of the Kachaka names."""
+    if command := goal.get("kachaka_command"):
+        x, y, theta = (command[f"move_to_pose_command_{name}"] for name in ("x", "y", "yaw"))
+        return float(x), float(y), float(theta)
+    pose = goal["pose"]["pose"]
+    theta = 2 * math.atan2(pose["orientation"]["z"], pose["orientation"]["w"])
+    return float(pose["position"]["x"]), float(pose["position"]["y"]), theta
+
+
 def _transform(parent: str, child: str, pose: tuple[float, float, float]) -> dict[str, Any]:
     x, y, theta = pose
     return {
@@ -242,8 +253,8 @@ def _publish(topic: str, transforms: list[dict[str, Any]]) -> dict[str, Any]:
     return {"op": "publish", "topic": topic, "msg": {"transforms": transforms}}
 
 
-async def _main(port: int, speed: float) -> None:
-    async with SimulatedRobot(port=port, speed=speed) as robot:
+async def _main(port: int, speed: float, action: str) -> None:
+    async with SimulatedRobot(port=port, speed=speed, action=action) as robot:
         print(f"The simulated robot serves rosbridge at ws://{robot.address}. Stop it with Ctrl+C.")
         await asyncio.Event().wait()
 
@@ -252,6 +263,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Play a robot behind rosbridge, without ROS.")
     parser.add_argument("--port", type=int, default=9090)
     parser.add_argument("--speed", type=float, default=0.5, help="meters per second")
+    parser.add_argument(
+        "--action", default="/navigate_to_pose", help="the action that its watchdog guards"
+    )
     arguments = parser.parse_args()
     with contextlib.suppress(KeyboardInterrupt):
-        asyncio.run(_main(arguments.port, arguments.speed))
+        asyncio.run(_main(arguments.port, arguments.speed, arguments.action))
