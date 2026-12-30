@@ -148,6 +148,9 @@ The adapter therefore works together with the goal watchdog of OpenRoSDE, a node
 
 - The adapter asks the robot about the watchdog before it drives to each target, and refuses to drive without it.
 - A suspend that the robot does not confirm fails and ends the start, so no new goal follows the one that the watchdog cancels.
+- A goal that the robot refuses or aborts ends the heartbeat with no last word, since the robot may drive on to another goal.
+- The watchdog then cancels that other goal too, such as one that a person sent from RViz meanwhile, which has to be sent again.
+- One watchdog serves one adapter, since it cannot tell the heartbeats of two adapters behind one `rosbridge` apart, so give each robot a `rosbridge` of its own.
 - The watchdog is no emergency stop, since it relies on the software of the robot to stop it.
 - A watchdog that dies during a drive goes unnoticed until the next target.
 

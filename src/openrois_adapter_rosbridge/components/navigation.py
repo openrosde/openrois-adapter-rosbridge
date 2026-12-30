@@ -79,8 +79,8 @@ _BEAT = 0.2
 #: Seconds between two requests to cancel a goal, since rosbridge may drop an early one.
 _CANCEL_AGAIN = 0.5
 
-#: The status of a goal that reached its end, in action_msgs/msg/GoalStatus.
-_SUCCEEDED = 4
+#: The ends of a goal after which the robot stands, in action_msgs/msg/GoalStatus.
+_SUCCEEDED, _CANCELED = 4, 5
 
 
 def parse_pose(text: str) -> Pose | None:
@@ -266,6 +266,7 @@ class RosbridgeNavigation(Component):
         """Cancel the drive of the running start on the robot, and hold the start."""
         self._resumed.clear()
         self._suspends += 1
+        limit = self._limit
         try:
             await self._halt()
         except ConnectionError as exc:
@@ -275,6 +276,9 @@ class RosbridgeNavigation(Component):
             self._stop_status = CompletedStatus.ERROR
             self._resumed.set()
             raise CommandFailed(CompletedStatus.ERROR, str(exc)) from exc
+        if limit is not None and limit.expired():
+            # The start ended meanwhile, and the engine would hold every later one.
+            raise CommandFailed(CompletedStatus.ERROR, "time_limit passed while the robot stopped")
 
     @command("resume")
     async def resume(self) -> None:
@@ -343,8 +347,10 @@ class RosbridgeNavigation(Component):
     async def _run_goal(self, pose: Pose) -> None:
         """Send one goal, and keep the heartbeat up until the robot has ended it.
 
-        Without an answer about the end of the goal, the heartbeat stops with no last word,
-        and the watchdog cancels the goal.
+        The last word of the heartbeat tells the watchdog that the robot stands, so it follows
+        a goal that succeeded or was canceled alone. A robot that refused the goal may still
+        drive to the one before, and one that aborted it to another one, so the heartbeat stops
+        with no last word then, as without an answer, and the watchdog cancels every goal.
 
         Raises:
             ConnectionError: The connection was lost.
@@ -361,12 +367,14 @@ class RosbridgeNavigation(Component):
         finally:
             self._goal = None
             beats.cancel()
-        with contextlib.suppress(ConnectionError):
-            await self._connection.publish(HEARTBEAT, {"data": False})
         if not answer.get("result"):
             raise RuntimeError(str(answer.get("values")))
-        if answer.get("status") != _SUCCEEDED:
-            raise RuntimeError(f"the robot gave up, with the status {answer.get('status')}")
+        status = answer.get("status")
+        if status in (_SUCCEEDED, _CANCELED):
+            with contextlib.suppress(ConnectionError):
+                await self._connection.publish(HEARTBEAT, {"data": False})
+        if status != _SUCCEEDED:
+            raise RuntimeError(f"the robot gave up, with the status {status}")
 
     async def _beat(self) -> None:
         with contextlib.suppress(ConnectionError):
@@ -390,6 +398,8 @@ class RosbridgeNavigation(Component):
                 while goal is not None and not drive.done():
                     await self._connection.cancel_goal(goal)
                     await asyncio.wait({drive}, timeout=_CANCEL_AGAIN)
+            if goal is not None and drive.cancelled():
+                raise ConnectionError("Another command gave up on the robot")
         except (TimeoutError, ConnectionError) as exc:
             raise ConnectionError(
                 "The robot did not confirm that it stopped, so its goal watchdog stops it"

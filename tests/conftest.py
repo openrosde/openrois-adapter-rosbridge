@@ -47,6 +47,19 @@ class Host:
     notifications: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     session: Session | None = None
 
+    async def connect(self) -> None:
+        """Open a session as a service application, and bind each component it commands."""
+
+        def notify(method: str, params: BaseModel) -> None:
+            self.notifications.append((method, params.model_dump(mode="json")))
+
+        self.session = self.engine.open_session(notify)
+        connected = await self.call("rois.system.connect")
+        assert connected["return_code"] == "OK", connected
+        for ref in self.refs.values():
+            bound = await self.call("rois.command.bind", component_ref=ref)
+            assert bound["return_code"] == "OK", bound
+
     async def call(self, method: str, **params: Any) -> dict[str, Any]:
         assert self.session is not None
         model = METHODS_BY_NAME[method].params.model_validate(params)
@@ -137,17 +150,7 @@ async def host() -> AsyncIterator[Hosting]:
         await engine.start()
         engines.append(engine)
         hosted = Host(engine, refs)
-
-        def notify(method: str, params: BaseModel) -> None:
-            hosted.notifications.append((method, params.model_dump(mode="json")))
-
-        # A service application: it connects, then binds each component it commands.
-        hosted.session = engine.open_session(notify)
-        connected = await hosted.call("rois.system.connect")
-        assert connected["return_code"] == "OK", connected
-        for ref in refs.values():
-            bound = await hosted.call("rois.command.bind", component_ref=ref)
-            assert bound["return_code"] == "OK", bound
+        await hosted.connect()
         return hosted
 
     yield start

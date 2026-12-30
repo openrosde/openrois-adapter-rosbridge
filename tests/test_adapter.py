@@ -17,6 +17,9 @@ from openrois_adapter_rosbridge.cli import GatewayClient
 from openrois_adapter_rosbridge.components import Pose, RosbridgeSystemInformation
 from openrois_adapter_rosbridge.components.connection import parse_address
 from openrois_adapter_rosbridge.components.navigation import fill_goal
+from openrois_adapter_rosbridge.simulated_robot import SimulatedRobot
+from tests.conftest import Hosting
+from tests.test_navigation import drive_far
 
 ROOT = Path(__file__).parent.parent
 
@@ -112,3 +115,25 @@ async def test_notices_a_gateway_gone_silent() -> None:
         connection = await client._connect()
         async with asyncio.timeout(3.0):
             await connection.wait_closed()
+
+
+async def test_a_gateway_lost_during_a_suspension_leaves_the_robot_ready(
+    host: Hosting, simulated_robot: SimulatedRobot
+) -> None:
+    """OpenRoIS keeps the suspension of a start that ended with its connection."""
+
+    async def go_away(connection: ServerConnection) -> None:
+        await connection.close()
+
+    hosted, _ = await drive_far(host, simulated_robot)
+    assert await hosted.run("navigation", "suspend") == "OK"
+    assert hosted.session is not None
+    await hosted.engine.close_session(hosted.session)
+    async with serve(go_away, "127.0.0.1", 0) as server:
+        port = next(iter(server.sockets)).getsockname()[1]
+        client = GatewayClient(hosted.engine, f"ws://127.0.0.1:{port}", lost_after=1.0)
+        await client._serve(await client._connect())
+    await hosted.connect()
+    await hosted.set("navigation", target_positions=["east"])
+    simulated_robot.pose = (0.0, 0.0, 0.0)
+    assert await hosted.run("navigation", "start") == "OK"

@@ -24,6 +24,7 @@ show it in the process list.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import sys
@@ -150,7 +151,8 @@ class GatewayClient(WsClient):
     """A client of the gateway that notices a gateway gone silent, such as after a power cut.
 
     Without it, the connection counts as lost only after the 40 s of ``websockets``, and the
-    robot drives on meanwhile.
+    robot drives on meanwhile. It also lifts the suspension of a start that ended with the
+    connection, which OpenRoIS 0.2 keeps, so that the robot takes the next start.
 
     Args:
         engine: The engine to serve.
@@ -175,6 +177,17 @@ class GatewayClient(WsClient):
         connection.close_timeout = 1.0
         connection.start_keepalive()
         return connection
+
+    async def _serve(self, connection: ClientConnection) -> None:
+        try:
+            await super()._serve(connection)
+        finally:
+            # OpenRoIS has no call for this, so a later 0.2 release may name it otherwise.
+            with contextlib.suppress(AttributeError):
+                components = self._engine._local
+                for hosted in components._hosted.values():
+                    if not hosted.started:
+                        components._lift(hosted, aborted=False)
 
 
 def build_engine(config: RosbridgeConfig) -> Engine:

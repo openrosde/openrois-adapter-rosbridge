@@ -129,6 +129,24 @@ async def test_a_drive_that_the_robot_gives_up_fails(
     simulated_robot.aborts_goals = True
     await hosted.set("navigation", target_positions=["east"])
     assert await hosted.run("navigation", "start") == "ERROR"
+    # The robot may have aborted it for another goal, so the watchdog cancels every goal.
+    await wait_for(lambda: simulated_robot.watchdog_cancels == 1)
+
+
+async def test_the_watchdog_ends_the_first_drive_when_the_robot_refuses_the_second(
+    host: Hosting, simulated_robot: SimulatedRobot
+) -> None:
+    """The bridge of the Kachaka refuses a goal while the robot still drives to another one."""
+    hosted, first = await drive_far(host, simulated_robot)
+    simulated_robot.refuses_a_second_goal = True
+    simulated_robot.ignores_cancels = 1000
+    await hosted.set("navigation", target_positions=["east"])
+    second = await hosted.execute("navigation", "start")
+    assert await hosted.completed(first) == "ABORT"
+    assert await hosted.completed(second) == "ERROR"
+    await wait_for(lambda: not simulated_robot.moving)
+    assert simulated_robot.watchdog_cancels == 1 and len(simulated_robot.goals) == 1
+    await assert_still(simulated_robot)
 
 
 async def test_stop_ends_the_drive(host: Hosting, simulated_robot: SimulatedRobot) -> None:
@@ -197,6 +215,37 @@ async def test_a_suspend_that_the_robot_ignores_ends_the_start(
     await wait_for(lambda: not simulated_robot.moving)
     assert simulated_robot.watchdog_cancels == 1 and len(simulated_robot.goals) == 1
     await assert_still(simulated_robot)
+
+
+async def test_a_stop_during_a_suspend_that_the_robot_ignores_fails_too(
+    host: Hosting, simulated_robot: SimulatedRobot
+) -> None:
+    hosted, command_id = await drive_far(host, simulated_robot)
+    simulated_robot.ignores_cancels = 1000
+    suspend = await hosted.execute("navigation", "suspend")
+    await asyncio.sleep(0.2)
+    assert await hosted.run("navigation", "stop") == "ERROR"
+    assert await hosted.completed(suspend) == "ERROR"
+    assert await hosted.completed(command_id) == "ABORT"
+    await wait_for(lambda: not simulated_robot.moving)
+    await assert_still(simulated_robot)
+
+
+async def test_a_time_limit_that_passes_during_a_suspend_leaves_no_suspension(
+    host: Hosting, simulated_robot: SimulatedRobot
+) -> None:
+    hosted, _ = await drive_far(host, simulated_robot, timeout=3.0)
+    await hosted.run("navigation", "stop")
+    await hosted.set("navigation", time_limit=1)
+    command_id = await hosted.execute("navigation", "start")
+    await wait_for(lambda: simulated_robot.moving)
+    await asyncio.sleep(0.7)
+    simulated_robot.ignores_cancels = 1  # The robot stops after the limit.
+    assert await hosted.run("navigation", "suspend") == "ERROR"
+    assert await hosted.completed(command_id) == "TIMEOUT"
+    await hosted.set("navigation", target_positions=["east"], time_limit=0)
+    simulated_robot.pose = (0.0, 0.0, 0.0)
+    assert await hosted.run("navigation", "start") == "OK"
 
 
 async def test_a_suspend_before_the_robot_moves_holds_the_start(

@@ -57,6 +57,7 @@ class SimulatedRobot:
         self.service_delay = 0.0
         self.aborts_goals = False
         self.ignores_cancels = 0
+        self.refuses_a_second_goal = False
         #: What tests read.
         self.goals: list[tuple[float, float, float]] = []
         self.cancels = 0
@@ -171,6 +172,11 @@ class SimulatedRobot:
     # -- The robot -------------------------------------------------------------------------
 
     async def _run_goal(self, client: ServerConnection, message: dict[str, Any]) -> None:
+        answer = {"op": "action_result", "id": message["id"], "action": message["action"]}
+        if self.refuses_a_second_goal and self.moving:
+            refusal = {"values": "Action goal was rejected", "status": 0, "result": False}
+            await self._send(client, answer | refusal)
+            return
         x, y, theta = _target(message["args"])
         self.goals.append((x, y, theta))
         self._cancel.clear()
@@ -179,17 +185,7 @@ class SimulatedRobot:
             status = await self._move(x, y, theta)
         finally:
             self.moving = False
-        await self._send(
-            client,
-            {
-                "op": "action_result",
-                "id": message["id"],
-                "action": message["action"],
-                "values": {},
-                "status": status,
-                "result": True,
-            },
-        )
+        await self._send(client, answer | {"values": {}, "status": status, "result": True})
 
     async def _move(self, x: float, y: float, theta: float) -> int:
         while not self._cancel.is_set():
