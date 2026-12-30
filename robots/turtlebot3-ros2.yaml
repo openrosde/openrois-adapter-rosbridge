@@ -12,5 +12,5 @@ pose:
 navigation:
   action: /navigate_to_pose
   places:
-    home: 0.0,0.0,0.0
-    east: 4.0,1.0,0.0
+    home: -2.0,-0.5,0.0
+    east: 0.5,0.5,0.0

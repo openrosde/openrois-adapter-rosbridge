@@ -13,6 +13,9 @@ __all__ = ["Pose", "Transform", "TransformListener"]
 type Vector = tuple[float, float, float]
 type Quaternion = tuple[float, float, float, float]
 
+#: What tf2 listens to ``/tf_static`` with. It also gets what was published before it listened.
+_STATIC_QOS: Message = {"durability": "transient_local", "reliability": "reliable", "depth": 100}
+
 
 @dataclass(frozen=True)
 class Transform:
@@ -74,7 +77,9 @@ class TransformListener:
         self._links: dict[str, tuple[str, Transform, float | None]] = {}
         # Names that ROS 1 and ROS 2 both know.
         connection.subscribe("/tf", "tf2_msgs/TFMessage", self._receive)
-        connection.subscribe("/tf_static", "tf2_msgs/TFMessage", self._receive_static)
+        connection.subscribe(
+            "/tf_static", "tf2_msgs/TFMessage", self._receive_static, qos=_STATIC_QOS
+        )
         connection.on_loss(self._links.clear)
 
     def pose(self, parent: str, child: str) -> tuple[Pose, float]:

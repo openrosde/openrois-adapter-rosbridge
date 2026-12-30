@@ -89,14 +89,26 @@ class RosbridgeConnection(Resource):
         self._ids = (f"openrois_{uuid.uuid4().hex[:8]}_{n}" for n in itertools.count(1))
         self._answers: dict[str, asyncio.Future[Message]] = {}
         self._topics: dict[str, tuple[str, list[Callable[[Message], None]]]] = {}
+        self._qos: dict[str, Message] = {}
         self._advertised: dict[str, str] = {}
         self._losses: list[Callable[[], None]] = []
 
     # -- Set up by the components before the connection opens ------------------------------
 
-    def subscribe(self, topic: str, type_name: str, handler: Callable[[Message], None]) -> None:
-        """Call ``handler`` with each message of a topic, on every connection."""
+    def subscribe(
+        self,
+        topic: str,
+        type_name: str,
+        handler: Callable[[Message], None],
+        qos: Message | None = None,
+    ) -> None:
+        """Call ``handler`` with each message of a topic, on every connection.
+
+        Without ``qos``, ``rosbridge`` picks one from the publishers that it finds at that moment.
+        """
         self._topics.setdefault(topic, (type_name, []))[1].append(handler)
+        if qos is not None:
+            self._qos[topic] = qos
 
     def advertise(self, topic: str, type_name: str) -> None:
         """Announce a topic on every connection, so that its subscribers know it early."""
@@ -239,7 +251,10 @@ class RosbridgeConnection(Resource):
         for topic, type_name in self._advertised.items():
             await socket.send(json.dumps({"op": "advertise", "topic": topic, "type": type_name}))
         for topic, (type_name, _) in self._topics.items():
-            await socket.send(json.dumps({"op": "subscribe", "topic": topic, "type": type_name}))
+            request: Message = {"op": "subscribe", "topic": topic, "type": type_name}
+            if topic in self._qos:
+                request["qos"] = self._qos[topic]
+            await socket.send(json.dumps(request))
         self._socket = socket
         self._connected.set()
         self.clear_status()

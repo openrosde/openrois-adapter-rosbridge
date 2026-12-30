@@ -24,10 +24,12 @@ show it in the process list.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import sys
 from collections.abc import Mapping, Sequence
+from typing import Any
 
 from openrois.engine import Engine, WsClient
 from openrois.engine.config import AdapterConfig, ConfigError, load_adapter_config
@@ -41,7 +43,7 @@ from openrois_adapter_rosbridge.components import (
     RosbridgeSystemInformation,
 )
 from openrois_adapter_rosbridge.components.connection import parse_address
-from openrois_adapter_rosbridge.components.navigation import parse_pose
+from openrois_adapter_rosbridge.components.navigation import NAV2_GOAL, check_goal, parse_pose
 
 __all__ = [
     "ConnectionSettings",
@@ -93,12 +95,27 @@ class NavigationSettings(_Section):
     action: str = Field(
         default="/navigate_to_pose",
         pattern="^/",
-        description="The action of Nav2 that drives the robot, of the type NavigateToPose.",
+        description="The action that drives the robot, that of Nav2 by default.",
+    )
+    action_type: str = Field(
+        default="nav2_msgs/action/NavigateToPose",
+        pattern="^[^/]+/action/[^/]+$",
+        description="The type of the action.",
+    )
+    goal: dict[str, Any] = Field(
+        default_factory=lambda: dict(NAV2_GOAL),
+        description="The goal of the action, with $x, $y and $theta where a target goes.",
     )
     places: dict[str, str] = Field(
         default_factory=dict,
         description="Poses x,y,theta on the map that a target may name, by their names.",
     )
+
+    @field_validator("goal")
+    @classmethod
+    def _goal_holds_the_target(cls, value: dict[str, Any]) -> dict[str, Any]:
+        check_goal(value)
+        return value
 
     @field_validator("places")
     @classmethod
@@ -134,7 +151,8 @@ class GatewayClient(WsClient):
     """A client of the gateway that notices a gateway gone silent, such as after a power cut.
 
     Without it, the connection counts as lost only after the 40 s of ``websockets``, and the
-    robot drives on meanwhile.
+    robot drives on meanwhile. It also lifts the suspension of a start that ended with the
+    connection, which OpenRoIS 0.2 keeps, so that the robot takes the next start.
 
     Args:
         engine: The engine to serve.
@@ -159,6 +177,17 @@ class GatewayClient(WsClient):
         connection.close_timeout = 1.0
         connection.start_keepalive()
         return connection
+
+    async def _serve(self, connection: ClientConnection) -> None:
+        try:
+            await super()._serve(connection)
+        finally:
+            # OpenRoIS has no call for this, so a later 0.2 release may name it otherwise.
+            with contextlib.suppress(AttributeError):
+                components = self._engine._local
+                for hosted in components._hosted.values():
+                    if not hosted.started:
+                        components._lift(hosted, aborted=False)
 
 
 def build_engine(config: RosbridgeConfig) -> Engine:
@@ -186,6 +215,8 @@ def build_engine(config: RosbridgeConfig) -> Engine:
             RosbridgeNavigation(
                 connection,
                 action=config.navigation.action,
+                action_type=config.navigation.action_type,
+                goal=config.navigation.goal,
                 frame=config.pose.map_frame,
                 places=config.navigation.poses(),
             ),
