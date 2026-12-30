@@ -72,7 +72,7 @@ def test_the_file_of_the_kachaka() -> None:
 def test_the_file_of_the_turtlebot3() -> None:
     config = load_config(["--config", str(ROOT / "robots" / "turtlebot3-ros2.yaml")], {})
     assert config.engine_id == "turtlebot3" and config.navigation is not None
-    assert config.navigation.poses()["east"] == Pose(4.0, 1.0, 0.0)
+    assert config.navigation.poses()["east"] == Pose(0.5, 0.5, 0.0)
 
 
 @pytest.mark.parametrize(

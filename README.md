@@ -15,7 +15,7 @@
 
 This adapter connects a robot of ROS to [OpenRoIS](https://openrois.org/), an open-source middleware for the [OMG RoIS Framework 2.0](https://www.omg.org/spec/RoIS/2.0).
 It speaks to the robot through [`rosbridge`](https://github.com/RobotWebTools/rosbridge_suite), so it needs no installation of ROS, and one YAML file describes each robot.
-It was made for the platforms of [OpenRoSDE](https://github.com/openrosde/openrosde), whose sessions already run `rosbridge`.
+It was made for the platforms of [OpenRoSDE](https://github.com/openrosde/openrosde), whose sessions have a pane for `rosbridge`.
 
 > [!WARNING]
 > The component Navigation moves the robot.
@@ -65,7 +65,9 @@ Start each of the following in a terminal of its own:
 
 An OpenRoIS application that connects to `ws://127.0.0.1:8765` then finds `turtlebot3/system_information` and `turtlebot3/navigation`.
 
-For the TurtleBot3 of OpenRoSDE in Gazebo, start its session in place of that robot, then start the goal watchdog in its container:
+For the TurtleBot3 of OpenRoSDE in Gazebo, start its session in place of that robot, and press `l` in the panes of the bringup, the navigation, and `rosbridge`.
+Nav2 needs the position of the robot before its first goal, so give it with the tool `2D Pose Estimate` of RViz where the robot stands.
+Then start the goal watchdog in a shell of the container:
 
 ```bash
 ros2 launch openrosde_launch goal_watchdog_default.launch.xml
