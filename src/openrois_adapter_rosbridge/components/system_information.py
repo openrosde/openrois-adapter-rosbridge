@@ -8,7 +8,7 @@ this component as on the others, and the engine refuses its queries.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from openrois.components.core import Component, component, query
 from openrois.interfaces.components import SYSTEM_INFORMATION_PROFILE
@@ -49,16 +49,16 @@ class RosbridgeSystemInformation(Component):
 
     @query("robot_position")
     async def robot_position(self) -> dict[str, object]:
-        """``x,y,theta`` of the robot on its map, in meters and radians.
+        """``x,y,theta`` of the robot on its map, in meters and radians, and when it was there.
 
         Raises:
             LookupError: The robot does not publish its pose, or no longer does.
         """
-        pose = self._transforms.pose(self._map_frame, self._robot_frame)
+        pose, age = self._transforms.pose(self._map_frame, self._robot_frame)
         return {
             "position_data": [f"{pose.x:.4f},{pose.y:.4f},{pose.theta:.4f}"],
             "robot_ref": [self.ref.split("/", 1)[0]],
-            "timestamp": datetime.now(UTC),
+            "timestamp": datetime.now(UTC) - timedelta(seconds=age),
         }
 
     @query("engine_status")

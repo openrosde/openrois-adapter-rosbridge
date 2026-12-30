@@ -227,6 +227,11 @@ class RosbridgeConnection(Resource):
                 reason = "the connection closed"
             except (OSError, TimeoutError, InvalidHandshake, WebSocketException) as exc:
                 reason = str(exc) or type(exc).__name__
+            except Exception as exc:
+                # Anything else, such as a message nested too deep to read, ends one connection
+                # and not the adapter.
+                logger.exception("The connection to rosbridge at %s failed", self.url)
+                reason = type(exc).__name__
             self._raise_lost(reason)
             await asyncio.sleep(self._retry)
 

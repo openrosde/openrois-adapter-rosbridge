@@ -77,14 +77,17 @@ class TransformListener:
         connection.subscribe("/tf_static", "tf2_msgs/TFMessage", self._receive_static)
         connection.on_loss(self._links.clear)
 
-    def pose(self, parent: str, child: str) -> Pose:
-        """The pose of the frame ``child`` in the frame ``parent``.
+    def pose(self, parent: str, child: str) -> tuple[Pose, float]:
+        """The pose of the frame ``child`` in the frame ``parent``, and its age in seconds.
+
+        The age is that of its oldest transform of ``/tf``, 0 when every one is static.
 
         Raises:
             LookupError: The robot does not publish it, or no longer does.
         """
         now = time.monotonic()
         total = Transform((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0))
+        age = 0.0
         frame = child
         seen: set[str] = set()
         while frame != parent:
@@ -93,13 +96,15 @@ class TransformListener:
                 raise LookupError(f"The robot publishes no pose of {child!r} in {parent!r}")
             seen.add(frame)
             above, transform, arrival = link
-            if arrival is not None and now - arrival > self._max_age:
-                raise LookupError(
-                    f"The last pose of {frame!r} in {above!r} is {now - arrival:.0f} s old"
-                )
+            if arrival is not None:
+                age = max(age, now - arrival)
+                if now - arrival > self._max_age:
+                    raise LookupError(
+                        f"The last pose of {frame!r} in {above!r} is {now - arrival:.0f} s old"
+                    )
             total = transform @ total
             frame = above
-        return Pose(total.translation[0], total.translation[1], _yaw(total.rotation))
+        return Pose(total.translation[0], total.translation[1], _yaw(total.rotation)), age
 
     def _receive(self, message: Message) -> None:
         self._store(message, time.monotonic())
