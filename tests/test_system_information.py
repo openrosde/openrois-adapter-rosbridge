@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+from datetime import UTC, datetime
 
 import pytest
 
@@ -53,6 +54,29 @@ async def test_an_old_pose_is_no_pose(host: Hosting, simulated_robot: SimulatedR
     simulated_robot.publishes_pose = False
     await asyncio.sleep(0.4)
     assert await position(hosted) is None
+
+
+async def test_a_pose_keeps_the_time_of_its_arrival(
+    host: Hosting, simulated_robot: SimulatedRobot
+) -> None:
+    hosted = await information(host, simulated_robot)
+    await first_position(hosted)
+    simulated_robot.publishes_pose = False
+    await asyncio.sleep(0.4)
+    results = await hosted.query("info", "robot_position")
+    age = datetime.now(UTC) - datetime.fromisoformat(results["timestamp"].strip('"'))
+    assert age.total_seconds() == pytest.approx(0.4, abs=0.2)
+
+
+async def test_goes_on_after_a_message_that_it_cannot_read(
+    host: Hosting, simulated_robot: SimulatedRobot
+) -> None:
+    hosted = await information(host, simulated_robot)
+    await first_position(hosted)
+    [client] = simulated_robot._clients
+    await client.send("[" * 200_000)
+    await client.wait_closed()
+    await first_position(hosted)
 
 
 async def test_a_robot_without_a_pose(host: Hosting, simulated_robot: SimulatedRobot) -> None:

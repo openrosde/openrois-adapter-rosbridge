@@ -157,6 +157,69 @@ async def test_stop_while_suspended_ends_the_start(
     await assert_still(simulated_robot)
 
 
+async def test_a_suspend_that_the_robot_ignores_ends_the_start(
+    host: Hosting, simulated_robot: SimulatedRobot
+) -> None:
+    """A new goal would keep up the heartbeat, and the watchdog would never stop the robot."""
+    hosted, command_id = await drive_far(host, simulated_robot)
+    simulated_robot.ignores_cancels = 1000
+    assert await hosted.run("navigation", "suspend") == "ERROR"
+    assert await hosted.completed(command_id) == "ERROR"
+    await wait_for(lambda: not simulated_robot.moving)
+    assert simulated_robot.watchdog_cancels == 1 and len(simulated_robot.goals) == 1
+    await assert_still(simulated_robot)
+
+
+async def test_a_suspend_before_the_robot_moves_holds_the_start(
+    host: Hosting, simulated_robot: SimulatedRobot
+) -> None:
+    """The suspend comes while the robot is asked about its watchdog."""
+    hosted = await navigation(host, simulated_robot)
+    simulated_robot.service_delay = 0.3
+    await hosted.set("navigation", target_positions=["east"])
+    command_id = await hosted.execute("navigation", "start")
+    await asyncio.sleep(0.1)
+    assert await hosted.run("navigation", "suspend") == "OK"
+    await asyncio.sleep(0.5)
+    assert simulated_robot.goals == []
+    assert await hosted.run("navigation", "resume") == "OK"
+    assert await hosted.completed(command_id) == "OK"
+
+
+async def test_a_suspend_while_a_start_replaces_another_holds_the_new_one(
+    host: Hosting, simulated_robot: SimulatedRobot
+) -> None:
+    hosted, first = await drive_far(host, simulated_robot, timeout=3.0)
+    simulated_robot.ignores_cancels = 1
+    await hosted.set("navigation", target_positions=["east"])
+    second = await hosted.execute("navigation", "start")
+    await asyncio.sleep(0.1)
+    assert await hosted.run("navigation", "suspend") == "OK"
+    assert await hosted.completed(first) == "ABORT"
+    await asyncio.sleep(0.5)
+    assert len(simulated_robot.goals) == 1
+    await assert_still(simulated_robot)
+    assert await hosted.run("navigation", "resume") == "OK"
+    assert await hosted.completed(second) == "OK"
+
+
+async def test_a_suspended_start_asks_for_the_watchdog_again_on_resume(
+    host: Hosting, simulated_robot: SimulatedRobot
+) -> None:
+    """The engine never lifts the suspension of a start that failed."""
+    hosted = await navigation(host, simulated_robot)
+    simulated_robot.service_delay = 0.3
+    simulated_robot.watchdog = False
+    await hosted.set("navigation", target_positions=["east"])
+    command_id = await hosted.execute("navigation", "start")
+    await asyncio.sleep(0.1)
+    assert await hosted.run("navigation", "suspend") == "OK"
+    await asyncio.sleep(0.5)
+    simulated_robot.watchdog = True
+    assert await hosted.run("navigation", "resume") == "OK"
+    assert await hosted.completed(command_id) == "OK"
+
+
 async def test_time_limit_ends_the_drive(host: Hosting, simulated_robot: SimulatedRobot) -> None:
     hosted = await navigation(host, simulated_robot)
     await hosted.set("navigation", target_positions=[FAR], time_limit=1)

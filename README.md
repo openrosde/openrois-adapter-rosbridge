@@ -89,7 +89,7 @@ A file holds these settings:
 | `gateway_url`           | `ws://127.0.0.1:8765` | Where the OpenRoIS gateway is.                                                         |
 | `connection.timeout`    | `5.0`                 | The seconds to wait for an answer.                                                     |
 | `connection.retry`      | `3.0`                 | The seconds between two attempts to connect.                                           |
-| `connection.lost_after` | `4.0`                 | The seconds without an answer after which the connection counts as lost.               |
+| `connection.lost_after` | `4.0`                 | The seconds without an answer after which `rosbridge` or the gateway counts as lost.   |
 | `pose.map_frame`        | `map`                 | The frame of the map.                                                                  |
 | `pose.robot_frame`      | `base_footprint`      | The frame of the robot.                                                                |
 | `pose.max_age`          | `5.0`                 | The seconds after which a pose that no longer comes is too old to report.              |
@@ -103,14 +103,19 @@ The token of a gateway with authentication comes from the environment variable `
 `rosbridge` keeps a goal running after its client disconnects, so a robot could drive on with nobody in control.
 The adapter therefore works together with the goal watchdog of OpenRoSDE, a node beside the robot that cancels the goals of a client that goes silent for one second.
 
-| What goes away             | What stops the robot                                                  |
-| -------------------------- | --------------------------------------------------------------------- |
-| The application            | The gateway ends its commands, and the adapter cancels the goal.      |
-| The gateway                | The adapter cancels the goal.                                         |
-| The adapter or its machine | The heartbeat of the adapter ends, and the watchdog cancels the goal. |
-| `rosbridge` or the network | The heartbeat no longer arrives, and the watchdog cancels the goal.   |
+| What goes away             | What stops the robot                                                  | How soon                                              |
+| -------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------- |
+| The application            | The gateway ends its commands, and the adapter cancels the goal.      | At once when it closes, up to 50 s after a power cut  |
+| The gateway                | The adapter cancels the goal.                                         | At once when it closes, about 5 s after a power cut   |
+| The adapter or its machine | The heartbeat of the adapter ends, and the watchdog cancels the goal. | After one second                                      |
+| `rosbridge` or the network | The heartbeat no longer arrives, and the watchdog cancels the goal.   | After one second                                      |
+
+> [!WARNING]
+> The gateway of OpenRoIS 0.2 takes up to 50 seconds to notice an application whose machine lost its power or its network, and a robot drives on meanwhile.
+> Keep a person beside a real robot, with its emergency stop at hand.
 
 - The adapter asks the robot about the watchdog before it drives to each target, and refuses to drive without it.
+- A suspend that the robot does not confirm fails and ends the start, so no new goal follows the one that the watchdog cancels.
 - The watchdog is no emergency stop, since it relies on Nav2 to stop the robot.
 - A watchdog that dies during a drive goes unnoticed until the next target.
 

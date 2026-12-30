@@ -51,6 +51,7 @@ class SimulatedRobot:
         #: What tests set to make the robot misbehave.
         self.publishes_pose = True
         self.answers_services = True
+        self.service_delay = 0.0
         self.aborts_goals = False
         self.ignores_cancels = 0
         #: What tests read.
@@ -113,7 +114,7 @@ class SimulatedRobot:
                 elif op == "publish" and topic == "/goal_watchdog/heartbeat":
                     self._last_beat = time.monotonic() if message["msg"]["data"] else None
                 elif op == "call_service" and self.answers_services:
-                    await self._send(client, self._answer(message))
+                    self._spawn(self._answer_later(client, message))
                 elif op == "send_action_goal":
                     self._spawn(self._run_goal(client, message))
                 elif op == "cancel_action_goal":
@@ -132,6 +133,10 @@ class SimulatedRobot:
     async def _send(self, client: ServerConnection, message: dict[str, Any]) -> None:
         with contextlib.suppress(ConnectionClosed):
             await client.send(json.dumps(message))
+
+    async def _answer_later(self, client: ServerConnection, message: dict[str, Any]) -> None:
+        await asyncio.sleep(self.service_delay)
+        await self._send(client, self._answer(message))
 
     def _answer(self, message: dict[str, Any]) -> dict[str, Any]:
         """The answer of ``/rosapi/get_param``, the only service the robot has."""

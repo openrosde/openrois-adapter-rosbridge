@@ -1,7 +1,7 @@
 """The ``openrois-adapter-rosbridge`` command: one robot of ROS behind an OpenRoIS gateway.
 
 The adapter builds an ``Engine`` with the components of one robot, shares one connection to
-its ``rosbridge`` between them, and serves the engine to a gateway with ``WsClient``,
+its ``rosbridge`` between them, and serves the engine to a gateway with ``GatewayClient``,
 reconnecting whenever the connection drops::
 
     # A robot whose rosbridge runs on this machine, with the settings of a TurtleBot3
@@ -32,6 +32,7 @@ from collections.abc import Mapping, Sequence
 from openrois.engine import Engine, WsClient
 from openrois.engine.config import AdapterConfig, ConfigError, load_adapter_config
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from websockets.asyncio.client import ClientConnection
 
 from openrois_adapter_rosbridge.components import (
     Pose,
@@ -44,6 +45,7 @@ from openrois_adapter_rosbridge.components.navigation import parse_pose
 
 __all__ = [
     "ConnectionSettings",
+    "GatewayClient",
     "NavigationSettings",
     "PoseSettings",
     "RosbridgeConfig",
@@ -62,7 +64,7 @@ class _Section(BaseModel):
 
 
 class ConnectionSettings(_Section):
-    """How the adapter reaches ``rosbridge``."""
+    """How the adapter reaches ``rosbridge``, and how soon it notices a lost link."""
 
     timeout: float = Field(default=5.0, gt=0, description="Seconds to wait for an answer.")
     retry: float = Field(default=3.0, gt=0, description="Seconds between two attempts to connect.")
@@ -126,6 +128,37 @@ class RosbridgeConfig(AdapterConfig):
     connection: ConnectionSettings = ConnectionSettings()
     pose: PoseSettings = PoseSettings()
     navigation: NavigationSettings | None = None
+
+
+class GatewayClient(WsClient):
+    """A client of the gateway that notices a gateway gone silent, such as after a power cut.
+
+    Without it, the connection counts as lost only after the 40 s of ``websockets``, and the
+    robot drives on meanwhile.
+
+    Args:
+        engine: The engine to serve.
+        gateway_url: Where the gateway is.
+        token: The token for a gateway with authentication.
+        lost_after: Seconds without an answer after which the connection counts as lost.
+    """
+
+    def __init__(
+        self, engine: Engine, gateway_url: str, *, token: str | None = None, lost_after: float
+    ) -> None:
+        super().__init__(engine, gateway_url, token=token)
+        self._lost_after = lost_after
+
+    async def _connect(self) -> ClientConnection:
+        connection = await super()._connect()
+        # OpenRoIS has no setting for the pings, so they start again with shorter waits.
+        if connection.keepalive_task is not None:
+            connection.keepalive_task.cancel()
+        connection.ping_interval = connection.ping_timeout = self._lost_after / 2
+        # A silent gateway confirms no close either.
+        connection.close_timeout = 1.0
+        connection.start_keepalive()
+        return connection
 
 
 def build_engine(config: RosbridgeConfig) -> Engine:
@@ -199,4 +232,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         config.gateway_url,
         "reading only" if config.navigation is None else "with its navigation",
     )
-    WsClient(build_engine(config), config.gateway_url, token=config.gateway_token).run()
+    GatewayClient(
+        build_engine(config),
+        config.gateway_url,
+        token=config.gateway_token,
+        lost_after=config.connection.lost_after,
+    ).run()
