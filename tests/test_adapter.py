@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from openrois.engine import Engine
 from openrois.engine.config import ConfigError
+from websockets.asyncio.server import ServerConnection, serve
 
 from openrois_adapter_rosbridge import RosbridgeConfig, build_engine, load_config
+from openrois_adapter_rosbridge.cli import GatewayClient
 from openrois_adapter_rosbridge.components import Pose, RosbridgeSystemInformation
 from openrois_adapter_rosbridge.components.connection import parse_address
 
@@ -79,3 +83,18 @@ def test_help_and_a_wrong_file() -> None:
     assert shown.returncode == 0 and "rosbridge" in shown.stdout
     failed = subprocess.run([*command, "--config", "missing"], capture_output=True, text=True)
     assert failed.returncode == 2 and "missing" in failed.stderr
+
+
+async def test_notices_a_gateway_gone_silent() -> None:
+    """A gateway whose machine lost its power answers no ping and closes no connection."""
+
+    async def go_silent(connection: ServerConnection) -> None:
+        connection.transport.pause_reading()
+        await asyncio.sleep(10)
+
+    async with serve(go_silent, "127.0.0.1", 0, ping_interval=None, close_timeout=0) as server:
+        port = next(iter(server.sockets)).getsockname()[1]
+        client = GatewayClient(Engine("robot"), f"ws://127.0.0.1:{port}", lost_after=0.4)
+        connection = await client._connect()
+        async with asyncio.timeout(3.0):
+            await connection.wait_closed()
