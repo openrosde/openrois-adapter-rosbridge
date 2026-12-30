@@ -217,6 +217,26 @@ async def test_a_suspend_that_the_robot_ignores_ends_the_start(
     await assert_still(simulated_robot)
 
 
+@pytest.mark.parametrize("targets", [["1,0,0"], ["1,0,0", "east"]])
+async def test_a_target_reached_during_a_suspend_is_reported_on_resume(
+    host: Hosting, simulated_robot: SimulatedRobot, targets: list[str]
+) -> None:
+    """The engine drops the events of a suspended component."""
+    hosted = await navigation(host, simulated_robot, timeout=3.0)
+    simulated_robot.speed = 2.0
+    simulated_robot.ignores_cancels = 1000  # The robot arrives before it takes the cancel.
+    await hosted.set("navigation", target_positions=targets)
+    command_id = await hosted.execute("navigation", "start")
+    await wait_for(lambda: simulated_robot.moving)
+    assert await hosted.run("navigation", "suspend") == "OK"
+    assert simulated_robot.pose == (1.0, 0.0, 0.0)
+    await asyncio.sleep(0.1)
+    assert len(simulated_robot.goals) == 1 and hosted.events() == []
+    assert await hosted.run("navigation", "resume") == "OK"
+    assert await hosted.completed(command_id) == "OK"
+    assert [e["target"] for e in hosted.events()] == targets
+
+
 async def test_a_stop_during_a_suspend_that_the_robot_ignores_fails_too(
     host: Hosting, simulated_robot: SimulatedRobot
 ) -> None:
@@ -349,6 +369,23 @@ async def test_the_robot_stops_when_rosbridge_goes_away(
     assert await hosted.completed(command_id) == "ERROR"
     await wait_for(lambda: not simulated_robot.moving)
     assert simulated_robot.watchdog_cancels == 1
+    await assert_still(simulated_robot)
+
+
+@pytest.mark.parametrize(("command", "status"), [("stop", "ABORT"), ("suspend", "ERROR")])
+async def test_a_command_that_loses_rosbridge_fails(
+    host: Hosting, simulated_robot: SimulatedRobot, command: str, status: str
+) -> None:
+    """The robot still drives, since no cancel reached it, until its watchdog stops it."""
+    hosted, command_id = await drive_far(host, simulated_robot, timeout=3.0)
+    simulated_robot.ignores_cancels = 1000
+    halt = await hosted.execute("navigation", command)
+    await asyncio.sleep(0.1)
+    await simulated_robot.stop_rosbridge()
+    assert await hosted.completed(halt) == "ERROR"
+    assert await hosted.completed(command_id) == status
+    await wait_for(lambda: not simulated_robot.moving)
+    assert simulated_robot.watchdog_cancels == 1 and len(simulated_robot.goals) == 1
     await assert_still(simulated_robot)
 
 

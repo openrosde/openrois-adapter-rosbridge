@@ -112,9 +112,11 @@ class SimulatedRobot:
                 if op == "subscribe" and topic == "/tf":
                     poses = self._spawn(self._publish_poses(client))
                 elif op == "subscribe" and topic == "/tf_static":
-                    # The frame of the robot on the ground, below its base.
-                    transform = _transform("base_link", "base_footprint", (0.0, 0.0, 0.0))
-                    await self._send(client, _publish("/tf_static", [transform]))
+                    # As on ROS 2, a subscription older than the bringup needs this durability.
+                    if message.get("qos", {}).get("durability") == "transient_local":
+                        # The frame of the robot on the ground, below its base.
+                        transform = _transform("base_link", "base_footprint", (0.0, 0.0, 0.0))
+                        await self._send(client, _publish("/tf_static", [transform]))
                 elif op == "publish" and topic == "/goal_watchdog/heartbeat":
                     self._last_beat = time.monotonic() if message["msg"]["data"] else None
                 elif op == "call_service" and self.answers_services:

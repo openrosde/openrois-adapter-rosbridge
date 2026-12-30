@@ -15,7 +15,8 @@ The settings describe the goal of a robot without Nav2, such as the Kachaka: its
 holds ``$x``, ``$y`` and ``$theta`` where a target goes, as ``fill_goal`` says.
 
 Nav2 has no pause. ``suspend`` cancels the drive and holds the start, and ``resume`` starts
-the drive to the same target again. A ``stop`` while suspended aborts the start. A
+the drive to the same target again. A target that the robot reaches just as ``suspend``
+comes is reported on ``resume``. A ``stop`` while suspended aborts the start. A
 ``suspend`` that the robot does not confirm fails and ends the start, so that no new goal
 follows the one that the watchdog then cancels.
 
@@ -310,6 +311,11 @@ class RosbridgeNavigation(Component):
         for index, (text, pose) in enumerate(zip(targets, poses, strict=True)):
             await self._drive_to(text, pose, stops)
             logger.info("The robot reached %s", text)
+            if not self._resumed.is_set():
+                # The engine drops the events of a suspended component.
+                await self._wait_resumed(stops)
+                # It lifts its hold just after the handler of ``resume``, so let it do so first.
+                await asyncio.sleep(0)
             self.emit("reached_target", target=text, is_final_target=index == last)
 
     async def _drive_to(self, text: str, pose: Pose, stops: int) -> None:
@@ -386,8 +392,8 @@ class RosbridgeNavigation(Component):
         """Cancel the running drive, and wait until the robot has ended it.
 
         Raises:
-            ConnectionError: The robot did not confirm in time. The heartbeat has stopped
-                then, so the watchdog cancels the goal.
+            ConnectionError: The robot did not confirm in time, or the connection was lost.
+                The heartbeat has stopped then, so the watchdog cancels the goal.
         """
         drive = self._drive
         if drive is None or drive.done():
@@ -398,8 +404,11 @@ class RosbridgeNavigation(Component):
                 while goal is not None and not drive.done():
                     await self._connection.cancel_goal(goal)
                     await asyncio.wait({drive}, timeout=_CANCEL_AGAIN)
-            if goal is not None and drive.cancelled():
-                raise ConnectionError("Another command gave up on the robot")
+            if goal is not None:
+                if drive.cancelled():
+                    raise ConnectionError("Another command gave up on the robot")
+                if isinstance(lost := drive.exception(), ConnectionError):
+                    raise lost
         except (TimeoutError, ConnectionError) as exc:
             raise ConnectionError(
                 "The robot did not confirm that it stopped, so its goal watchdog stops it"
