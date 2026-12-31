@@ -18,11 +18,9 @@ It speaks to the robot through [`rosbridge`](https://github.com/RobotWebTools/ro
 It was made for the platforms of [OpenRoSDE](https://github.com/openrosde/openrosde), whose sessions have a pane for `rosbridge`.
 
 > [!WARNING]
+> **This adapter is experimental, and has never driven a real robot.**
 > The component Navigation moves the robot.
 > Only the simulated TurtleBot3 and the simulated Kachaka of OpenRoSDE were ever driven with it, so keep a person beside a real robot, with its emergency stop at hand.
-
-> [!IMPORTANT]
-> The platforms on ROS 2 and the goal watchdog are on the branch `feat/run-platforms-on-ros2` of the core of OpenRoSDE, until this pull request brings them into `dev`: https://github.com/openrosde/openrosde/pull/29
 
 ## 🧩 Served Components
 
