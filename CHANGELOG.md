@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/),
 
 ## [Unreleased]
 
+## [0.2.0-alpha.1] - 2026-12-31
+
+The first version of the adapter, which goes with OpenRoIS 0.2.
+It is an alpha: it may still change, and it has never driven a real robot, only the simulated TurtleBot3 and the simulated Kachaka of OpenRoSDE.
+The gateway of OpenRoIS 0.2 takes up to 50 seconds to notice an application whose machine lost its network, and a robot drives on meanwhile, so keep a person beside a real one, with its emergency stop at hand.
+
 ### Added
 
 - The adapter connects a robot of ROS behind `rosbridge` to OpenRoIS with the components System Information and Navigation, and one YAML file describes each robot (openrosde/openrosde#26).
@@ -13,4 +19,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/),
 - The adapter keeps a robot stopped after a suspend, and refuses to drive one without the goal watchdog of OpenRoSDE (#2).
 - The adapter stays experimental, since it has never driven a real robot (#4).
 
-[Unreleased]: https://github.com/openrosde/openrois-adapter-rosbridge/commits/dev
+[Unreleased]: https://github.com/openrosde/openrois-adapter-rosbridge/compare/v0.2.0-alpha.1...dev
+[0.2.0-alpha.1]: https://github.com/openrosde/openrois-adapter-rosbridge/releases/tag/v0.2.0-alpha.1
