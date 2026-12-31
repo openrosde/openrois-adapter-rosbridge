@@ -7,4 +7,17 @@ pose:
   map_frame: map
   robot_frame: base_footprint
 
-# There is no section 'navigation', so this adapter only reads: the Kachaka plans its own path and offers no 'NavigateToPose' of Nav2.
+# Remove this section for an adapter that only reads and never moves the robot.
+# The Kachaka plans its own path and has no Nav2, so its goal is the command MOVE_TO_POSE_COMMAND of its bridge, whose number is 13.
+# Start the goal watchdog for this action: ros2 launch openrosde_launch goal_watchdog_default.launch.xml actions:="['/kachaka/kachaka_command/execute']"
+navigation:
+  action: /kachaka/kachaka_command/execute
+  action_type: kachaka_interfaces/action/ExecKachakaCommand
+  goal:
+    kachaka_command:
+      command_type: 13
+      move_to_pose_command_x: $x
+      move_to_pose_command_y: $y
+      move_to_pose_command_yaw: $theta
+  places:
+    home: 0.0,0.0,0.0
