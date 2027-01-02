@@ -7,12 +7,18 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from openrois_adapter_rosbridge.components import Pose, RosbridgeNavigation, RosbridgeReaction
+from openrois_adapter_rosbridge.components import (
+    Pose,
+    RosbridgeNavigation,
+    RosbridgeReaction,
+    RosbridgeSystemInformation,
+)
 from openrois_adapter_rosbridge.components import connection as connection_module
 from openrois_adapter_rosbridge.components.navigation import MOVE_BASE_GOAL
 from openrois_adapter_rosbridge.components.reaction import Skill
 from openrois_adapter_rosbridge.simulated_robot import SimulatedRobot
 from tests.conftest import Host, Hosting, connection_to, wait_for
+from tests.test_system_information import first_position
 
 
 @pytest.fixture
@@ -46,6 +52,16 @@ async def test_drives_to_a_place(host: Hosting, robot: SimulatedRobot) -> None:
     assert robot.goals == [pytest.approx((1.0, 0.5, 1.0))]
     await asyncio.sleep(robot.watchdog_timeout + 0.2)
     assert robot.watchdog_cancels == 0
+
+
+@pytest.mark.parametrize("transform_type", ["tf2_msgs/TFMessage", "tf/tfMessage"])
+async def test_reads_the_pose_under_both_names_of_its_type(
+    host: Hosting, robot: SimulatedRobot, transform_type: str
+) -> None:
+    robot.transform_type = transform_type
+    component = RosbridgeSystemInformation(connection_to(robot, ros_version=1))
+    hosted = await host({"info": component})
+    assert await first_position(hosted) == pytest.approx((0.0, 0.0, 0.0), abs=1e-3)
 
 
 async def test_stop_ends_the_drive(host: Hosting, robot: SimulatedRobot) -> None:

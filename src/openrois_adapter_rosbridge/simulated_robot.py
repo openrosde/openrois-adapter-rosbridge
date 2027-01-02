@@ -64,6 +64,7 @@ class SimulatedRobot:
         self.pose = (0.0, 0.0, 0.0)
         #: What tests set to make the robot misbehave.
         self.publishes_pose = True
+        self.transform_type = "tf2_msgs/TFMessage"
         self.answers_services = True
         self.service_delay = 0.0
         self.aborts_goals = False
@@ -125,6 +126,9 @@ class SimulatedRobot:
                 message = json.loads(text)
                 op, topic = message["op"], message.get("topic")
                 if op == "subscribe" and topic == "/tf":
+                    # As on ROS 1, a topic has one type, and another name of it is refused.
+                    if message["type"] != self.transform_type:
+                        continue
                     publishers.append(self._spawn(self._publish_poses(client)))
                 elif op == "subscribe" and str(topic).endswith("/status"):
                     publishers.append(self._spawn(self._publish_status(client, str(topic))))

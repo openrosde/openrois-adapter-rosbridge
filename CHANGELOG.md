@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/),
 ### Added
 
 - The component Reaction runs the named skills of a robot, such as the motions of an arm with MoveIt, and the adapter connects to robots on ROS 1 (#10).
+- On ROS 1, the adapter reads `/tf` under both names of its message type, since the simulated HSR publishes it as `tf/tfMessage`, which `rosbridge` refuses to a client that asks for `tf2_msgs/TFMessage` (#10).
 - A `Dockerfile` builds an image of the adapter with the gateway of OpenRoIS and its MCP server (#10).
 
 ## [0.2.0-alpha.1] - 2026-12-31

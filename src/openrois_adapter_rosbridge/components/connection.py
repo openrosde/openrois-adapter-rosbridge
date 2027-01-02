@@ -45,6 +45,9 @@ logger = logging.getLogger(__name__)
 #: The largest message the adapter accepts, in bytes. It subscribes to transforms alone.
 _MAX_SIZE = 16 * 1024 * 1024
 
+#: The message types that go by another name too on ROS 1, where a topic has one of them.
+_OTHER_NAMES_ROS1 = {"tf2_msgs/TFMessage": ("tf/tfMessage",)}
+
 #: The node that cancels the goals of a lost client.
 WATCHDOG = "/goal_watchdog"
 
@@ -372,10 +375,13 @@ class RosbridgeConnection(Resource):
         for topic, type_name in self._advertised.items():
             await socket.send(json.dumps({"op": "advertise", "topic": topic, "type": type_name}))
         for topic, (type_name, _) in self._topics.items():
-            request: Message = {"op": "subscribe", "topic": topic, "type": type_name}
-            if topic in self._qos:
-                request["qos"] = self._qos[topic]
-            await socket.send(json.dumps(request))
+            # ``rosbridge`` takes the name that the topic has, and refuses the other one.
+            other_names = _OTHER_NAMES_ROS1.get(type_name, ()) if self.ros_version == 1 else ()
+            for name in (type_name, *other_names):
+                request: Message = {"op": "subscribe", "topic": topic, "type": name}
+                if topic in self._qos:
+                    request["qos"] = self._qos[topic]
+                await socket.send(json.dumps(request))
         self._socket = socket
         self._connected.set()
         self.clear_status()
