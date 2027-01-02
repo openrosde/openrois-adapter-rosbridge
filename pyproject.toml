@@ -12,7 +12,7 @@ authors = [
     { name = "Coarobo GK" },
 ]
 requires-python = ">=3.12"
-keywords = ["robotics", "rois", "omg", "hri", "ros", "rosbridge", "nav2", "navigation"]
+keywords = ["robotics", "rois", "omg", "hri", "ros", "rosbridge", "nav2", "navigation", "moveit"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",

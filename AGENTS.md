@@ -6,10 +6,11 @@ Instructions for AI agents and people working on this repository, the adapter th
 
 This repository is a Python package beside the core of OpenRoSDE, and not an extension, so nothing of it goes into `extensions/` of the core.
 
-- `src/openrois_adapter_rosbridge/components/`: The connection to `rosbridge`, the transforms, and the components `system_information` and `navigation`.
+- `src/openrois_adapter_rosbridge/components/`: The connection to `rosbridge`, the transforms, the goals of actions, and the components `system_information`, `navigation`, and `reaction`.
 - `src/openrois_adapter_rosbridge/cli.py`: The settings and the command `openrois-adapter-rosbridge`.
 - `src/openrois_adapter_rosbridge/simulated_robot.py`: A simulated robot without ROS, for the tests and for a first try.
-- `robots/`: The settings file of each platform of OpenRoSDE that the adapter supports so far, `turtlebot3-ros2` and `kachaka-ros2`.
+- `robots/`: The settings files of three platforms of OpenRoSDE, as examples of a mobile robot with Nav2, one without it, and an arm on ROS 1.
+- `Dockerfile`: The image of the adapter, with the gateway of OpenRoIS and its MCP server.
 - `tests/`: The tests, which run against the simulated robot.
 
 <!-- shared-conventions:start -->
