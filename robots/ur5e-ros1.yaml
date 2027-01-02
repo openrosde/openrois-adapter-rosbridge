@@ -1,0 +1,24 @@
+# Settings of the simulated UR5e of OpenRoSDE, the platform 'ur5e-ros1'.
+engine_id: ur5e
+ros_version: 1
+robot_address: 127.0.0.1:9090
+
+# The frames of the base and of the tool on '/tf', whose pose 'robot_position' reports as x, y, and heading.
+pose:
+  map_frame: base_link
+  robot_frame: tool0
+
+# Remove this section for an adapter that only reads and never moves the robot.
+# Each skill is a motion of MoveIt to a pose of the joints, in radians, and the three marks lie on an arc in front of the robot.
+# The speed is that of a joint motion of Universal Robots, 1.04 rad/s and 1.4 rad/s2.
+# Start the goal watchdog for this action: roslaunch openrosde_launch goal_watchdog_default.launch actions:="['/move_group']"
+reaction:
+  moveit:
+    velocity_scaling: 0.33
+    acceleration_scaling: 0.28
+    poses:
+      manipulator:
+        move_above_mark_a: {shoulder_pan_joint: -0.6, shoulder_lift_joint: -1.5708, elbow_joint: 1.5708, wrist_1_joint: -1.5708, wrist_2_joint: -1.5708, wrist_3_joint: 0.0}
+        move_above_mark_b: {shoulder_pan_joint: 0.0, shoulder_lift_joint: -1.5708, elbow_joint: 1.5708, wrist_1_joint: -1.5708, wrist_2_joint: -1.5708, wrist_3_joint: 0.0}
+        move_above_mark_c: {shoulder_pan_joint: 0.6, shoulder_lift_joint: -1.5708, elbow_joint: 1.5708, wrist_1_joint: -1.5708, wrist_2_joint: -1.5708, wrist_3_joint: 0.0}
+        move_up: {shoulder_pan_joint: 0.0, shoulder_lift_joint: -1.5708, elbow_joint: 0.0, wrist_1_joint: -1.5708, wrist_2_joint: 0.0, wrist_3_joint: 0.0}

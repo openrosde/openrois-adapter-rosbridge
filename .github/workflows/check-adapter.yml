@@ -43,3 +43,17 @@ jobs:
         run: mypy
       - name: Test with the simulated robot
         run: pytest
+
+  image:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the image
+        run: docker build --tag openrois-adapter-rosbridge .
+      - name: Start each of its commands
+        run: |
+          docker run --rm openrois-adapter-rosbridge --help
+          docker run --rm --entrypoint openrois-gateway openrois-adapter-rosbridge --help
+          docker run --rm --entrypoint openrois-mcp openrois-adapter-rosbridge --help

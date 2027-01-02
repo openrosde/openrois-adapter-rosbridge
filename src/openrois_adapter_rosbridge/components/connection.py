@@ -5,6 +5,9 @@ opens it before the first of them connects and closes it after the last one disc
 The connection reconnects on its own. While it is down, it raises ERROR on every component,
 and each call that waited for an answer ends with ``ConnectionError``.
 
+It speaks to ROS 1 and ROS 2. The ``rosbridge`` of ROS 1 knows no actions, so a goal goes
+through the topics of its action there, and its result looks the same as on ROS 2.
+
 Protocol: https://github.com/RobotWebTools/rosbridge_suite/blob/ros2/ROSBRIDGE_PROTOCOL.md
 """
 
@@ -15,9 +18,10 @@ import contextlib
 import itertools
 import json
 import logging
+import time
 import uuid
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from openrois.components.core import Resource
@@ -25,14 +29,38 @@ from openrois.interfaces.common import ComponentStatus
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import InvalidHandshake, WebSocketException
 
-__all__ = ["Goal", "RosbridgeConnection", "parse_address"]
+__all__ = [
+    "CANCELED",
+    "SUCCEEDED",
+    "WATCHDOG",
+    "Goal",
+    "Message",
+    "RosVersion",
+    "RosbridgeConnection",
+    "parse_address",
+]
 
 logger = logging.getLogger(__name__)
 
 #: The largest message the adapter accepts, in bytes. It subscribes to transforms alone.
 _MAX_SIZE = 16 * 1024 * 1024
 
+#: The node that cancels the goals of a lost client.
+WATCHDOG = "/goal_watchdog"
+
+#: The ends of a goal after which the robot stands, in action_msgs/msg/GoalStatus of ROS 2.
+SUCCEEDED, CANCELED = 4, 5
+
+# The ends of a goal of ROS 1, in actionlib_msgs/GoalStatus, as those of ROS 2: preempted,
+# succeeded, aborted, and recalled. A goal that was rejected or lost is none of them.
+_ENDS_OF_ROS1 = {2: CANCELED, 3: SUCCEEDED, 4: 6, 8: CANCELED}
+
+# Seconds without the status of an action of ROS 1 after which its server counts as gone. The
+# server sends it on the clock of the robot, which a simulation may slow down.
+_SERVER_LOST_AFTER = 10.0
+
 type Message = dict[str, Any]
+type RosVersion = Literal[1, 2]
 
 
 def parse_address(address: str) -> str:
@@ -57,7 +85,7 @@ def parse_address(address: str) -> str:
 
 
 class Goal:
-    """One goal of a ROS 2 action, sent through ``rosbridge``."""
+    """One goal of an action, sent through ``rosbridge``."""
 
     def __init__(self, goal_id: str, action: str, result: asyncio.Future[Message]) -> None:
         self.id = goal_id
@@ -74,12 +102,20 @@ class RosbridgeConnection(Resource):
         timeout: Seconds to wait for the answer of a service.
         retry: Seconds between two attempts to connect.
         lost_after: Seconds without an answer after which the connection counts as lost.
+        ros_version: The version of ROS of the robot.
     """
 
     def __init__(
-        self, address: str, *, timeout: float = 5.0, retry: float = 3.0, lost_after: float = 4.0
+        self,
+        address: str,
+        *,
+        timeout: float = 5.0,
+        retry: float = 3.0,
+        lost_after: float = 4.0,
+        ros_version: RosVersion = 2,
     ) -> None:
         self.url = parse_address(address)
+        self.ros_version = ros_version
         self.timeout = timeout
         self._retry = retry
         self._lost_after = lost_after
@@ -92,6 +128,8 @@ class RosbridgeConnection(Resource):
         self._qos: dict[str, Message] = {}
         self._advertised: dict[str, str] = {}
         self._losses: list[Callable[[], None]] = []
+        # The actions of ROS 1, with the arrival of the last status of their servers.
+        self._servers: dict[str, float | None] = {}
 
     # -- Set up by the components before the connection opens ------------------------------
 
@@ -113,6 +151,20 @@ class RosbridgeConnection(Resource):
     def advertise(self, topic: str, type_name: str) -> None:
         """Announce a topic on every connection, so that its subscribers know it early."""
         self._advertised[topic] = type_name
+
+    def use_action(self, action: str, type_name: str) -> None:
+        """Prepare an action before its first goal, which ROS 1 needs for its topics."""
+        if self.ros_version == 2 or action in self._servers:
+            return
+        self._servers[action] = None
+        self.advertise(f"{action}/goal", f"{type_name}Goal")
+        self.advertise(f"{action}/cancel", "actionlib_msgs/GoalID")
+        self.subscribe(f"{action}/result", f"{type_name}Result", self._receive_result)
+
+        def receive_status(_: Message) -> None:
+            self._servers[action] = time.monotonic()
+
+        self.subscribe(f"{action}/status", "actionlib_msgs/GoalStatusArray", receive_status)
 
     def on_loss(self, handler: Callable[[], None]) -> None:
         """Call ``handler`` each time the connection goes down."""
@@ -142,7 +194,7 @@ class RosbridgeConnection(Resource):
         await self._send({"op": "publish", "topic": topic, "msg": message})
 
     async def call_service(self, service: str, type_name: str, request: Message) -> Message:
-        """Call a service, and return its response.
+        """Call a service, whose type has the name of the version of ROS, and return its response.
 
         Raises:
             ConnectionError: The connection is down, or no answer came in time.
@@ -172,29 +224,38 @@ class RosbridgeConnection(Resource):
         return values
 
     async def send_goal(self, action: str, type_name: str, goal: Message) -> Goal:
-        """Send a goal to an action of ROS 2.
+        """Send a goal to an action that ``use_action`` prepared.
 
         ``rosbridge`` tells the end of the goal only, not whether the robot accepted it.
 
         Raises:
             ConnectionError: The connection is down.
+            RuntimeError: No server of the action is there, which only ROS 1 tells.
         """
+        request: Message = {
+            "op": "send_action_goal",
+            "action": action,
+            "action_type": type_name,
+            "args": goal,
+            "feedback": False,
+        }
         goal_id = next(self._ids)
+        if self.ros_version == 1:
+            if self._is_server_gone(action):
+                raise RuntimeError(f"No server of the action {action} is there")
+            request = {
+                "op": "publish",
+                "topic": f"{action}/goal",
+                "msg": {"goal_id": {"id": goal_id}, "goal": goal},
+            }
         result = self._expect(goal_id)
         try:
-            await self._send(
-                {
-                    "op": "send_action_goal",
-                    "id": goal_id,
-                    "action": action,
-                    "action_type": type_name,
-                    "args": goal,
-                    "feedback": False,
-                }
-            )
+            await self._send(request | {"id": goal_id})
         except ConnectionError:
             self._answers.pop(goal_id, None)
             raise
+        if self.ros_version == 1:
+            self._watch_server(action, goal_id)
         return Goal(goal_id, action, result)
 
     async def cancel_goal(self, goal: Goal) -> None:
@@ -206,7 +267,67 @@ class RosbridgeConnection(Resource):
         Raises:
             ConnectionError: The connection is down.
         """
+        if self.ros_version == 1:
+            await self.publish(f"{goal.action}/cancel", {"id": goal.id})
+            return
         await self._send({"op": "cancel_action_goal", "id": goal.id, "action": goal.action})
+
+    @property
+    def watchdog_launch_file(self) -> str:
+        """The launch file of OpenRoSDE that starts the goal watchdog on the robot."""
+        return f"goal_watchdog_default.launch{'.xml' if self.ros_version == 2 else ''}"
+
+    async def watched_actions(self) -> list[str]:
+        """The actions whose goals the watchdog of the robot cancels, none without a watchdog.
+
+        Raises:
+            ConnectionError: The connection is down, or no answer came in time.
+            RuntimeError: ``rosbridge`` answered with an error, which on ROS 1 also tells that
+                no watchdog is there.
+            ValueError: The answer makes no sense.
+        """
+        if self.ros_version == 1:
+            # A parameter of ROS 1 outlives its node, so the node itself has to answer.
+            answer = await self.call_service(f"{WATCHDOG}/list_actions", "std_srvs/Trigger", {})
+            text = answer.get("message")
+        else:
+            answer = await self.call_service(
+                "/rosapi/get_param",
+                "rosapi_msgs/srv/GetParam",
+                {"name": f"{WATCHDOG}:actions", "default_value": ""},
+            )
+            text = answer.get("value")
+        actions = json.loads(text or "null") or []
+        if not isinstance(actions, list):
+            raise ValueError(f"the watchdog answers {text!r}")
+        return [str(action) for action in actions]
+
+    def _is_server_gone(self, action: str) -> bool:
+        arrival = self._servers.get(action)
+        return arrival is None or time.monotonic() - arrival > _SERVER_LOST_AFTER
+
+    def _watch_server(self, action: str, goal_id: str) -> None:
+        """Give a goal of ROS 1 up once its server is gone, since no result comes then."""
+        answer = self._answers.get(goal_id)
+        if answer is None or answer.done():
+            return
+        if self._is_server_gone(action):
+            del self._answers[goal_id]
+            answer.set_exception(ConnectionError(f"The server of the action {action} went away"))
+            return
+        asyncio.get_running_loop().call_later(1.0, self._watch_server, action, goal_id)
+
+    def _receive_result(self, message: Message) -> None:
+        """Read the result of a goal of ROS 1, in the form that ``rosbridge`` gives on ROS 2."""
+        status = message["status"]
+        answer = self._answers.pop(str(status["goal_id"]["id"]), None)
+        if answer is None or answer.done():
+            return  # The goal of another client.
+        end = _ENDS_OF_ROS1.get(int(status["status"]))
+        values = message.get("result") or {}
+        if end is None:
+            values = f"Action goal was refused: {status.get('text') or status['status']}"
+        answer.set_result({"result": end is not None, "status": end or 0, "values": values})
 
     # -- Resource --------------------------------------------------------------------------
 
@@ -271,6 +392,7 @@ class RosbridgeConnection(Resource):
                     answer.set_exception(lost)
                     answer.exception()  # Read once, so an answer nobody awaits stays quiet.
             self._answers.clear()
+            self._servers = dict.fromkeys(self._servers)
             for handler in self._losses:
                 handler()
 

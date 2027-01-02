@@ -22,6 +22,8 @@ from tests.conftest import Hosting
 from tests.test_navigation import drive_far
 
 ROOT = Path(__file__).parent.parent
+SPEED = "velocity_scaling: 1, acceleration_scaling: 1"
+TWO_ARMS = "{left: {up: {a: 1}}, right: {up: {b: 1}}}"
 
 
 def load(tmp_path: Path, text: str) -> RosbridgeConfig:
@@ -75,6 +77,31 @@ def test_the_file_of_the_turtlebot3() -> None:
     assert config.navigation.poses()["east"] == Pose(0.5, 0.5, 0.0)
 
 
+def test_the_actions_of_each_version_of_ros(tmp_path: Path) -> None:
+    sections = (
+        f"navigation: {{}}\nreaction:\n  moveit: {{{SPEED}, poses: {{arm: {{up: {{a: 1}}}}}}}}\n"
+    )
+    found = []
+    for version in (1, 2):
+        config = load(tmp_path, f"engine_id: robot\nros_version: {version}\n{sections}")
+        assert config.navigation is not None and config.reaction is not None
+        up = config.reaction.skills()["up"]
+        found += [config.navigation.action, next(iter(config.navigation.goal)), up.action]
+        assert len(list(build_engine(config).local_components())) == 3
+    assert found == ["/move_base", "target_pose", "/move_group"] + [
+        "/navigate_to_pose",
+        "pose",
+        "/move_group",
+    ]
+
+
+@pytest.mark.parametrize("path", sorted((ROOT / "robots").iterdir()), ids=lambda path: path.stem)
+def test_every_file_of_a_robot(path: Path) -> None:
+    config = load_config(["--config", str(path)], {})
+    assert path.stem.endswith(f"-ros{config.ros_version}")
+    assert build_engine(config).local_components()
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -87,6 +114,13 @@ def test_the_file_of_the_turtlebot3() -> None:
         "engine_id: robot\nnavigation:\n  goal: {x: $x, theta: $theta}\n",
         "engine_id: robot\nnavigation:\n  goal: {x: $x, y: $y, theta: $yaw}\n",
         "engine_id: robot\nnavigation:\n  goal: {x: $x, y: $y, z: $qz}\n",
+        "engine_id: robot\nros_version: 3\n",
+        "engine_id: robot\nros_version: 1\nnavigation:\n  action_type: a/action/B\n",
+        "engine_id: robot\nnavigation:\n  action_type: a/BAction\n",
+        "engine_id: robot\nreaction: {}\n",
+        f"engine_id: robot\nreaction:\n  moveit: {{{SPEED}, poses: {{arm: {{up: {{}}}}}}}}\n",
+        "engine_id: robot\nreaction:\n  moveit: {poses: {arm: {up: {elbow: 1}}}}\n",
+        f"engine_id: robot\nreaction:\n  moveit: {{{SPEED}, poses: {TWO_ARMS}}}\n",
     ],
 )
 def test_refuses_a_setting(tmp_path: Path, text: str) -> None:
